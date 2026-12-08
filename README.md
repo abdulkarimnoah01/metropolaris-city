@@ -34,15 +34,17 @@ The Battery to 120th Street, from OpenStreetMap, built with the city HDA and nat
 
 ## What is inside
 
-- **Metropolaris City** (`metropolaris::city::1.33`, Solaris LOP): a tiled USD city from a street pattern, drawn curves, a
+- **Metropolaris City** (`metropolaris::city::1.34`, Solaris LOP): a tiled USD city from a street pattern, drawn curves, a
   GeoJSON file or a Blueprint. Terrain, zoning, parcels, buildings, street dressing, utilities, lookdev, atmosphere, camera
   culling and level of detail, versioned publishes.
-- **Metropolaris Building** (`metropolaris::building::1.33`, SOP): a detailed building from native SOP nodes and one VEX
+- **Metropolaris Building** (`metropolaris::building::1.34`, SOP): a detailed building from native SOP nodes and one VEX
   wrangle, exported as a USD model for the city's Asset Library.
 
-Highlights of the current version (1.33):
+Highlights of the current version (1.34):
 
 - **Blueprint**: plan a city on a map, buildings first: boundary, districts, roads, lakes and parks, buildings, cameras, assets, publish.
+  A converted city is a full Blueprint (add boundaries and fill, cut parts out), roads can be drawn freehand or as Bezier curves, and the
+  window has five colour styles.
 - **Interactive Mode**: draw roads, paint districts and density, stamp buildings, edit a building, all in the viewport.
 - **Density and Variation**: Density from 0 to 3 for the whole city and per district; random or fixed heights per district;
   turned buildings that stay inside their lot; scale and rotation variation for trees, furniture, vehicles, people and lights.
@@ -84,7 +86,7 @@ Open any scene in [`demos/`](demos) (Houdini 22). Select `/stage/Metropolaris` a
 | [`metropolaris_blueprint.hip`](demos/metropolaris_blueprint.hip) | a master plan drawn on the Blueprint map |
 | [`metropolaris_atmosphere.hip`](demos/metropolaris_atmosphere.hip) | industrial smog at dusk, an animated shot |
 
-All 24 scenes are listed in [demos/README.md](demos/README.md).
+All 25 scenes are listed in [demos/README.md](demos/README.md).
 
 ## Repository layout
 

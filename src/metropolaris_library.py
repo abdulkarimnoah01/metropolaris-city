@@ -270,6 +270,15 @@ def set_assets(data, ids, category=None, type=None):
     return {'changed': changed, 'skipped': skipped}
 
 
+def common_types(data, assets):
+    """1.34: the types (kinds) every one of `assets` allows: what the Type menu above the table offers for the selection.
+    [] for no assets, or when their categories share none."""
+    lists = [allowed_types(a.get('category'), data) for a in assets]
+    if not lists:
+        return []
+    return [t for t in lists[0] if all(t in other for other in lists[1:])]
+
+
 def query_assets(data, category=None, text=''):
     """Assets of one category (None = all) whose name, tags or file name hold every word of the search text, by name."""
     words = [w for w in re.split(r'\s+', str(text or '').lower()) if w]

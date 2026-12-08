@@ -9,6 +9,7 @@ Scenes write their caches to `demos/cache/`, which git ignores.
 | `metropolaris_manhattan.hip` | lower and mid Manhattan, 21,263 buildings from the 36 generated buildings of `buildings/manhattan`; see [docs/MANHATTAN.md](../docs/MANHATTAN.md) |
 | `metropolaris_variation.hip` | Density 1.5, random skyscraper heights, turned residential blocks, varied trees, ads at 0.6, dusk (the Variation tab) |
 | `metropolaris_blueprint.hip` | a master plan on the Blueprint map: cells, areas, a custom shape, districts, roads, a lake, parks, building edits, cameras |
+| `metropolaris_blueprint_expanded.hip` | 1.34: a converted grid city with an area added beside it, a cut taking a block and its streets, a Bezier highway, Blueprint Blue style |
 | `metropolaris_build.hip` | the Blueprint's Build stage: palettes, populate, art direction, dressing |
 | `metropolaris_waterfront.hip` | a waterfront block with a pinned shop at dusk, ready to publish, widen the avenue and republish |
 | `metropolaris_atmosphere.hip` | industrial smog at dusk, an animated shot |

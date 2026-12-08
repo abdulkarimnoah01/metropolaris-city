@@ -27,7 +27,7 @@ ROAD_WIDTHS = {"motorway": 14, "trunk": 14, "primary": 12, "secondary": 9, "tert
 ROAD_CLASSES = ("primary", "secondary", "tertiary", "residential", "service")  # 1.15 Road Draw menu, widest first
 ROAD_KINDS = ("street", "bridge", "underpass", "highway")  # 1.21 Blueprint: stored and drawn; decks still come from level
 SITE_KEYS = ("boundary", "water", "protected", "entries", "cameras")  # 1.21 Blueprint Site stage (authored["site"])
-SITE_FILL_KEYS = ("cell", "cells", "areas", "shapes", "lakes", "parks", "plan")  # 1.21 Blueprint: boundary, custom shapes; 1.22 lakes, parks
+SITE_FILL_KEYS = ("cell", "cells", "areas", "shapes", "lakes", "parks", "plan", "cuts")  # 1.21 Blueprint: boundary, custom shapes; 1.22 lakes, parks; 1.34 cuts
 FILL_CELL = 100.0  # metres: default size of a boundary cell (and of the Grid Snap grid)
 FAMILIES = ["block", "setback", "tower"]
 # unit-space tiers per family: (width fraction, y0, y1)
@@ -2373,6 +2373,7 @@ UI_ONLY = {"var_group", "ia_mode", "ia_zone", "dp_zone", "dp_pick", "ia_radius",
            "ia_sculpt_op", "ia_sculpt_amount", "ia_sculpt_step",  # 1.19
            "blueprint", "bp_stage", "bp_live", "bp_info",  # 1.21: workflow state; bp_preview does cook
            "bp_publish_dir",  # 1.25
+           "bp_style",  # 1.34: the Blueprint window's look
            "deploy_info", "deploy_key",  # 1.27: the Deploy info line and the Library digest at Deploy
            "show_legend",  # 1.27: the colour legend (viewport overlay and the label under the parameters)
            "ia_ed_id", "ia_ed_tx", "ia_ed_ty", "ia_ed_tz", "ia_ed_ry", "ia_ed_s", "ia_ed_model",
@@ -2877,6 +2878,90 @@ def fill_lots(site, P):
     if out and (site.get("lakes") or site.get("parks")):  # 1.22: none in a lake, its band, a park or its wall (one call)
         wet = _open_hits(site, [l["box"] for l in out], P["sidewalk"])
         out = [l for l, k in zip(out, wet) if not k]
+    return out
+
+
+def _cut_lots(lots, site):
+    """1.34: `lots` without the ones whose centre lies in a cut of the site."""
+    cuts = site.get("cuts") or ()
+    if not cuts or not lots:
+        return lots
+    xs, zs = np.array([l["c"][0] for l in lots], np.float64), np.array([l["c"][1] for l in lots], np.float64)
+    hit = np.zeros(len(lots), bool)
+    for r in cuts:
+        hit |= _inside(r["pts"], xs, zs)
+    return [l for l, h in zip(lots, hit) if not h]
+
+
+def _ring_hits(a, b, ring):
+    """Parameters t in (0, 1) where the segment a -> b (points (x, y, z)) crosses an edge of the ring [(x, z), ...]."""
+    ax, az, dx, dz = a[0], a[2], b[0] - a[0], b[2] - a[2]
+    out = []
+    for (px, pz), (qx, qz) in zip(ring, ring[1:] + ring[:1]):
+        ex, ez = qx - px, qz - pz
+        den = dx * ez - dz * ex
+        if abs(den) < 1e-12:
+            continue
+        t, u = ((px - ax) * ez - (pz - az) * ex) / den, ((px - ax) * dz - (pz - az) * dx) / den
+        if 0 < t < 1 and 0 <= u <= 1:
+            out.append(t)
+    return out
+
+
+def _cut_roads(F, cuts):
+    """1.34: the road, rail and walkway features of F clipped by the cuts that take streets (`cuts`: records with a ring in
+    "pts"): only the parts outside every cut stay. A road cut in two keeps its id on the first piece, `<id>_c<n>` on the others;
+    one wholly inside is gone."""
+    rings = [[(x, z) for x, z in r["pts"]] for r in cuts]
+    boxes = [(min(q[0] for q in r), min(q[1] for q in r), max(q[0] for q in r), max(q[1] for q in r)) for r in rings]
+    lerp = lambda a, b, t: a if t == 0.0 else b if t == 1.0 else tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
+    out = []
+    for f in F:
+        pts = f["pts"]
+        if f["kind"] not in ("road", "rail", "walkway") or len(pts) < 2 or not any(
+                min(q[0] for q in pts) < b[2] and max(q[0] for q in pts) > b[0] and min(q[2] for q in pts) < b[3]
+                and max(q[2] for q in pts) > b[1] for b in boxes):
+            out.append(f)
+            continue
+        pieces, cur = [], []
+        for a, b in zip(pts, pts[1:]):
+            ts = [0.0] + sorted({t for r in rings for t in _ring_hits(a, b, r)}) + [1.0]
+            for t0, t1 in zip(ts, ts[1:]):
+                mid = lerp(a, b, (t0 + t1) / 2)
+                if any(_in_poly((mid[0], mid[2]), r) for r in rings):
+                    if len(cur) > 1:
+                        pieces.append(cur)
+                    cur = []
+                else:
+                    cur = cur or [lerp(a, b, t0)]
+                    cur.append(lerp(a, b, t1))
+        if len(cur) > 1:
+            pieces.append(cur)
+        out += [dict(f, id=f["id"] if n == 0 else "%s_c%d" % (f["id"], n), pts=pc) for n, pc in enumerate(pieces)]
+    return out
+
+
+def _fresh_lots(new, frozen):
+    """1.34: the lots of `new` whose bounding box touches none of the `frozen` lots' (a converted city keeps its own lots)."""
+    if not frozen:
+        return list(new)
+    cs, grid = 50.0, {}
+
+    def bb(l):
+        return (min(q[0] for q in l["box"]), min(q[1] for q in l["box"]), max(q[0] for q in l["box"]), max(q[1] for q in l["box"]))
+
+    def cells(b):
+        return ((i, j) for i in range(math.floor(b[0] / cs), math.floor(b[2] / cs) + 1)
+                for j in range(math.floor(b[1] / cs), math.floor(b[3] / cs) + 1))
+    for l in frozen:
+        b = bb(l)
+        for k in cells(b):
+            grid.setdefault(k, []).append(b)
+    out = []
+    for l in new:
+        b = bb(l)
+        if not any(o[0] < b[2] and o[2] > b[0] and o[1] < b[3] and o[3] > b[1] for k in cells(b) for o in grid.get(k, ())):
+            out.append(l)
     return out
 
 
@@ -4297,7 +4382,9 @@ def _site_fill(site):
                           for r in site.get("lakes", ())],
                 "parks": [{"id": str(r["id"]), "pts": polygon_check(r["pts"]), "edge": _park_edge(r.get("edge", "street"))}
                           for r in site.get("parks", ())],
-                "plan": _plan_value(site.get("plan"))}
+                "plan": _plan_value(site.get("plan")),
+                "cuts": [{"id": str(r["id"]), "pts": _simple_ring(polygon_check(r["pts"]), "cut"), "streets": bool(r.get("streets"))}
+                         for r in site.get("cuts", ())]}  # 1.34
     except (KeyError, TypeError, ValueError) as e:
         raise ValueError("Authored City Data: site boundary is not valid (%s)" % e)
 
@@ -4363,6 +4450,23 @@ def authored_area_remove(a, aid):
     if aid not in [r["id"] for r in site["areas"]]:
         raise ValueError("Area %s no longer exists" % aid)
     site["areas"] = [r for r in site["areas"] if r["id"] != aid]
+    return a
+
+
+def authored_cut_add(a, pts, streets=False):
+    """1.34 Blueprint Boundary, Cut: a drawn polygon takes the lots whose centre it holds out of the city (a converted grid city
+    included). `streets`: the streets inside it go too (roads are clipped at its edge). Returns its id cu_###."""
+    site = _site(a)
+    cid = _next_id(site["cuts"], "cu_")
+    site["cuts"].append({"id": cid, "pts": _simple_ring(polygon_check(pts), "cut"), "streets": bool(streets)})
+    return cid
+
+
+def authored_cut_remove(a, cid):
+    site = _site(a)
+    if cid not in [r["id"] for r in site["cuts"]]:
+        raise ValueError("Cut %s no longer exists" % cid)
+    site["cuts"] = [r for r in site["cuts"] if r["id"] != cid]
     return a
 
 
@@ -4468,6 +4572,77 @@ def _smooth_line(q, passes):
     return q
 
 
+MAX_STROKE = 400  # 1.34: most points a flattened Bezier or a simplified freehand stroke gives
+
+
+def bezier_flatten(ctrl, tol=1.0):
+    """1.34 Bezier roads: the polyline [(x, z), ...] of the cubic Bezier through the anchors `ctrl`, each
+    (x, z, in_dx, in_dz, out_dx, out_dz) with the handles as offsets from the anchor. Segments are split until the curve is
+    within `tol` metres of its chord; the result has at most MAX_STROKE points (the tolerance is relaxed when it would not).
+    ValueError for fewer than two different anchors."""
+    a = [tuple(float(v) for v in c[:6]) for c in ctrl]
+    a = [c for i, c in enumerate(a) if i == 0 or (c[0], c[1]) != (a[i - 1][0], a[i - 1][1])]
+    if len(a) < 2:
+        raise ValueError("A Bezier road needs two different anchors")
+
+    def seg(p0, p1, p2, p3, t, out, depth=0):
+        d = math.hypot(p3[0] - p0[0], p3[1] - p0[1]) or 1e-9  # the controls' distance from the chord bounds the curve's
+        e = max(abs((p3[0] - p0[0]) * (p0[1] - q[1]) - (p0[0] - q[0]) * (p3[1] - p0[1])) / d for q in (p1, p2))
+        if depth > 12 or .75 * e <= t:
+            out.append(p3)
+            return
+        mid = lambda u, v: ((u[0] + v[0]) / 2, (u[1] + v[1]) / 2)
+        a1, b1, c1 = mid(p0, p1), mid(p1, p2), mid(p2, p3)
+        a2, b2 = mid(a1, b1), mid(b1, c1)
+        m = mid(a2, b2)
+        seg(p0, a1, a2, m, t, out, depth + 1)
+        seg(m, b2, c1, p3, t, out, depth + 1)
+
+    t = max(float(tol), 1e-6)
+    while True:
+        out = [(a[0][0], a[0][1])]
+        for u, v in zip(a, a[1:]):
+            seg((u[0], u[1]), (u[0] + u[4], u[1] + u[5]), (v[0] + v[2], v[1] + v[3]), (v[0], v[1]), t, out)
+        if len(out) <= MAX_STROKE:
+            return out
+        t *= 2
+
+
+def freehand_simplify(pts, tol=2.0):
+    """1.34 freehand roads: the stroke `pts` [(x, z), ...] reduced (Ramer-Douglas-Peucker, `tol` metres) and smoothed, the two
+    ends kept, at most MAX_STROKE points. ValueError for fewer than two different points."""
+    q = [(float(x), float(z)) for x, z in pts]
+    q = [p for i, p in enumerate(q) if i == 0 or p != q[i - 1]]
+    if len(q) < 2:
+        raise ValueError("A freehand road needs two different points")
+
+    def rdp(t):
+        keep, stack = {0, len(q) - 1}, [(0, len(q) - 1)]
+        while stack:
+            lo, hi = stack.pop()
+            (ax, az), (bx, bz) = q[lo], q[hi]
+            d = math.hypot(bx - ax, bz - az)
+            far, at = 0.0, None
+            for i in range(lo + 1, hi):
+                e = (abs((bx - ax) * (az - q[i][1]) - (ax - q[i][0]) * (bz - az)) / d if d > 1e-9
+                     else math.hypot(q[i][0] - ax, q[i][1] - az))
+                if e > far:
+                    far, at = e, i
+            if at is not None and far > t:
+                keep.add(at)
+                stack += [(lo, at), (at, hi)]
+        return [q[i] for i in sorted(keep)]
+
+    t = max(float(tol), 1e-6)
+    while True:
+        r = rdp(t)
+        if len(r) * 4 <= MAX_STROKE:  # two smoothing passes make four times the points
+            break
+        t *= 1.5
+    r = _smooth_line(r, 2) if len(r) > 2 else r
+    return r[:MAX_STROKE]
+
+
 def _unit(a, b):
     d = math.hypot(b[0] - a[0], b[1] - a[1]) or 1.0
     return ((b[0] - a[0]) / d, (b[1] - a[1]) / d)
@@ -4558,9 +4733,12 @@ def authored_zone_cells(a, cells, zone):
 
 
 def boundary_hit(a, x, z):
-    """What of the boundary lies under (x, z): ("cell", "i,j"), else ("area", id) of the last drawn area there, else
-    None."""
+    """What of the boundary lies under (x, z): ("cut", id) of the last cut there (1.34), else ("cell", "i,j"), else
+    ("area", id) of the last drawn area there, else None."""
     site = a.get("site") or _site_empty()
+    for r in reversed(site.get("cuts", ())):
+        if _inside(r["pts"], [x], [z])[0]:
+            return ("cut", r["id"])
     c = site.get("cell", FILL_CELL)
     k = "%d,%d" % (math.floor(x / c), math.floor(z / c))
     if k in site.get("cells", ()):
@@ -4732,7 +4910,7 @@ PROGRESS = ("planned", "massing", "populated", "art_directed", "dressed", "lookd
 PROPOSAL_KINDS = ("road", "district", "site", "site_add", "road_edit", "remove_road", "cells", "cell_size", "area_add",
                   "area_remove", "shape_add", "shape_remove", "zone_cells", "lake_add", "park_add", "open_remove",
                   "override", "mark", "forget", "camera_remove", "palette", "dress", "lookdev",
-                  "river_add", "sea_add")  # 1.32
+                  "river_add", "sea_add", "cut_add", "cut_remove")  # 1.32; 1.34 cuts
 _BP_DEFAULT = dict(rev=0, stage="boundary", live=True, proposals=[], progress={}, review=[])  # review: 1.25
 
 
@@ -4805,7 +4983,8 @@ def _apply_proposal(a, kind, data):
           "open_remove": authored_open_remove, "override": authored_override, "mark": authored_mark,
           "forget": authored_forget, "camera_remove": authored_camera_remove, "palette": authored_palette,
           "dress": authored_dress, "lookdev": _lookdev_edit,
-          "river_add": authored_river_add, "sea_add": authored_sea_add}.get(kind)
+          "river_add": authored_river_add, "sea_add": authored_sea_add,
+          "cut_add": authored_cut_add, "cut_remove": authored_cut_remove}.get(kind)
     if kind in ("override", "mark", "forget"):
         _ids(data.get("ids"))
     if fn is None:
@@ -4829,8 +5008,8 @@ def _proposal_check(kind, data):
             _road_pts(rest.pop("pts"))
         _road_props(rest, "road %s" % data["rid"])
         return
-    if kind in ("area_remove", "shape_remove", "open_remove", "camera_remove"):  # whether it still exists is known on Accept
-        key = {"area_remove": "aid", "shape_remove": "sid", "open_remove": "oid", "camera_remove": "name"}[kind]
+    if kind in ("area_remove", "shape_remove", "open_remove", "camera_remove", "cut_remove"):  # whether it still exists is known on Accept
+        key = {"area_remove": "aid", "shape_remove": "sid", "open_remove": "oid", "camera_remove": "name", "cut_remove": "cid"}[kind]
         if set(data) != {key} or not isinstance(data[key], str) or not data[key]:
             raise ValueError("Proposal %s takes only %s, an id" % (kind, key))
         return
@@ -5034,7 +5213,7 @@ def blueprint_layers(ix, a, b, sel=None):
             props += [(p["id"], "cells", quad(k, cs)) for k in d.get("add", ())]
         elif p["kind"] == "zone_cells":
             props += [(p["id"], "zone_cells", quad(k, AUTHORED_CELL)) for k in d["cells"]]
-        elif p["kind"] in ("area_add", "shape_add", "lake_add", "park_add"):
+        elif p["kind"] in ("area_add", "shape_add", "lake_add", "park_add", "cut_add"):
             props.append((p["id"], p["kind"], d["pts"]))
         elif p["kind"] == "river_add":  # 1.32: the water the line will make, drawn as a lake
             props.append((p["id"], "lake_add", river_ring(d["pts"], d.get("width", RIVER_WIDTH))))
@@ -5056,6 +5235,7 @@ def blueprint_layers(ix, a, b, sel=None):
              cameras=[(cm["name"], cm["pos"], cm["target"], cm["focal"]) for cm in site["cameras"]], selection=None,
              cells=[(k, quad(k, cs)) for k in site.get("cells", ())], areas=[(r["id"], r["pts"]) for r in site.get("areas", ())],
              shapes=[(r["id"], r["pts"]) for r in site.get("shapes", ())], grid=cs,
+             cuts=[(r["id"], r["pts"], bool(r.get("streets"))) for r in site.get("cuts", ())],  # 1.34: taken out of the city
              gwater=[[[round(x, 1), round(z, 1)] for x, z in r] for r in (ix.get("water") or ())],  # 1.32: the water of a map
              lakes=[(r["id"], r["pts"], r["band"]) for r in site.get("lakes", ())],  # 1.22 Lakes & Parks
              parks=[(r["id"], r["pts"], r["edge"]) for r in site.get("parks", ())],
@@ -5594,6 +5774,10 @@ def build(stage, feats, P):
     flots = fill_lots(A["site"], P) if P["fill_on"] else None  # 1.21 Blueprint: the boundary filled with buildings
     if flots is not None:  # 1.22: re-laid in rows along the ground roads (pending roads preview their re-lay)
         flots = relay_lots(flots, lines, A["site"], P, fronts=park_fronts(A["site"], P))
+    xlots = []  # 1.34 a converted city: the boundary and Fill added to it make lots beside the frozen ones
+    if flots is None and A["site"].get("plan") and (A["site"].get("cells") or A["site"].get("areas")):
+        xlots = fill_lots(A["site"], P)
+        xlots = relay_lots(xlots, lines, A["site"], P, fronts=park_fronts(A["site"], P)) if xlots else []
     if flots is not None and not allpts:  # the city spans its filled lots; an empty boundary is an empty city
         allpts = [(q[0], 0.0, q[1]) for l in flots for q in l["box"]] or [(0.0, 0.0, 0.0)]
     if not allpts:
@@ -5617,10 +5801,22 @@ def build(stage, feats, P):
     lots = flots if flots is not None else _place_lots(lines, bounds, blockers, P) if P["infill"] else []
     if flots is None and lots and (A["site"].get("lakes") or A["site"].get("parks")):  # 1.32 a converted city: lakes and parks drawn on it take their lots
         lots = [l for l, w in zip(lots, _open_hits(A["site"], [l["box"] for l in lots], P["sidewalk"])) if not w]
+    zlots = lots  # 1.34: the lots that decide how the city is zoned: the frozen ones, as before the boundary grew or a cut
+    xids = set()
+    if xlots:
+        xlots = [dict(l, id="x_" + l["id"]) for l in _fresh_lots(xlots, lots)]  # x_: never the id of a frozen lot (the re-lay names lots by road)
+        xids = {l["id"] for l in xlots}
+        lots = lots + xlots
+    lots = _cut_lots(lots, A["site"])
     zoning =P["zone_mode"] != "off" and (P["infill"] or painted)
     zc = dict({z: d["color"] for z, d in ZONES.items()}, **P["zone_colors"])
     gx, gz = P["zone_cell"]
     radius, zcache = max(hi[0] - lo[0], hi[2] - lo[2]) / 2 or 1.0, {}
+    if xids:  # the extent covers the new lots too (terrain, cameras, fog); the skyline and the zoning keep the frozen centre and radius
+        xb = [q for l in lots if l["id"] in xids for q in l["box"]]
+        if xb:
+            lo[0], lo[2] = min(lo[0], min(q[0] for q in xb)), min(lo[2], min(q[1] for q in xb))
+            hi[0], hi[2] = max(hi[0], max(q[0] for q in xb)), max(hi[2], max(q[1] for q in xb))
     zs = P["seed_zone"]
 
     def zone_cell(ci, cj):
@@ -5691,8 +5887,11 @@ def build(stage, feats, P):
 
     # blocks drive zoning when the streets close into blocks around (nearly) every lot; an open legacy grid uses cells
     lap("lots+blocks")
-    inside = sum(1 for l in lots if block_of(l["c"]) is not None) if blocks else 0
-    by_block = bool(blocks) and (inside >= .9 * len(lots) if lots else True)
+    inside = sum(1 for l in zlots if block_of(l["c"]) is not None) if blocks else 0
+    by_block = bool(blocks) and (inside >= .9 * len(zlots) if zlots else True)
+    cutst = [r for r in A["site"].get("cuts", ()) if r.get("streets")]
+    if cutst:  # 1.34 Cut with Also Cut Streets: the streets inside go, clipped last so the lots and the zoning outside the cut stay put
+        lines = _cut_roads(lines, cutst)
 
     def akey(c):  # the authored cell of a lot centre
         return "%d,%d" % (math.floor(c[0] / acell), math.floor(c[1] / acell))
@@ -8417,7 +8616,7 @@ def _atmo_range_cb(event, frame):
     import hou
     if event != hou.playbarEvent.GlobalFrameRangeChanged:
         return
-    t = hou.nodeType(hou.lopNodeTypeCategory(), "metropolaris::city::1.33")
+    t = hou.nodeType(hou.lopNodeTypeCategory(), "metropolaris::city::1.34")
     for n in t.instances() if t else ():
         if n.evalParm("atmo_on") and not n.evalParm("atmo_shot_range"):
             atmo_sync_shot(n)
@@ -9531,7 +9730,8 @@ def atmo_publish_files(node, camera):
 
 
 def blueprint_converted(a):
-    """1.32: the authored data `a` holds a frozen plan (Convert to Blueprint): its boundary and fill are fixed."""
+    """1.32: the authored data `a` holds a frozen plan (Convert to Blueprint). 1.34: its layout stays as it is; a boundary drawn on it
+    and the Fill add lots beside it, and cuts take parts away."""
     return bool(a["site"].get("plan"))
 
 
@@ -9543,7 +9743,7 @@ def blueprint_info(node):
         return str(e)
     out = "revision %d, %d pending proposals, %s" % (b["rev"], len(b["proposals"]), "Live Edits" if b["live"] else "on Accept")
     if blueprint_converted(authored_load(node.evalParm("authored"))):
-        out += "\nConverted city: the layout is fixed (Plan back restores the original layout; the edits since stay)."
+        out += "\nConverted city: the frozen layout stays; Boundary and Fill add to it, cuts take parts away (Plan back restores the original layout; the edits since stay)."
     for d, p in sorted(b["progress"].items()):
         out += "\n%s: %s%s" % (d, p.replace("_", " "), " (to review)" if d in b["review"] else "")
     return out

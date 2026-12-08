@@ -1,8 +1,14 @@
 # Version history
 
-What each release added. The current version is 1.33; releases are tagged `v<version>`.
+What each release added. The current version is 1.34; releases are tagged `v<version>`.
 
-**Version 1.27** (released, git tag `v1.27`) is current: `otls/metropolaris_city_1.27.hda` and
+**Version 1.34** (released, git tag `v1.34`): a converted city is a full Blueprint (Boundary and Fill stay open, new buildings beside
+the frozen layout, **Cut** with Also Cut Streets), **Freehand and Bezier roads**, Asset Library menus that set every selected asset,
+**Blueprint styles** (Classic, Blueprint Blue, Charcoal, Midnight, Neon), a steadier window (view kept on redraw and per node, no north
+arrow or scale bar). New demo scene `metropolaris_blueprint_expanded.hip` (a converted grid with an added area, a cut and a Bezier highway).
+Files: `otls/metropolaris_city_1.34.hda`, `otls/metropolaris_building_1.34.hda` (and `h20.5/otls/`).
+
+**Version 1.27** (released, git tag `v1.27`): `otls/metropolaris_city_1.27.hda` and
 `otls/metropolaris_building_1.27.hda`. One asset standard: an asset's **category is its district** (Skyscraper,
 Commercial, Residential, Suburban, Industrial, Farm, Park) or Street Dressing / Other, its **type** comes from a fixed
 menu per district (tower; office, block; house; factory; barn; tree) or a street kind, and free tags are labels only.

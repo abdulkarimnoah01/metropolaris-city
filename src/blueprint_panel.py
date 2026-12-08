@@ -17,16 +17,19 @@ LAKE, LAWN, WALL = "#4a8fc7", "#7fb069", "#a89f91"  # 1.22: lake water, park law
 MARKED, LOCKED = "#e0218a", INK  # 1.22: an overridden building's outline, a locked one's (dashed); unlike any zone colour
 CAMERA = "#c2185b"  # 1.22: a camera's field of view
 NOFIT = "#d62828"
+CUT = "#d62828"  # 1.34: a cut (parts taken out of the city), hatched
 DRESS = "#5a3e8c"  # 1.23 11 Dress: the painted weights of the current layer  # 1.23: a lot no palette asset fits (hatched)
 STEPS = (("boundary", "1 Boundary"), ("fill", "2 Fill"), ("districts", "3 Districts"), ("roads", "4 Roads"),
          ("open", "5 Lakes & Parks"), ("cameras", "6 Cameras"), ("dress", "7 Dress"),
          ("lookdev", "8 Lookdev"), ("publish", "9 Publish"))  # 1.27: the tokens of BLUEPRINT_STEPS
 HELP = {"boundary": "Click cells to add them; touching cells form one area. Free and Grid draw an area: click points, "
-                    "Enter closes. Ctrl-click removes.",
+                    "Enter closes. Cut takes a part out of the city (Also Cut Streets takes its streets too). Ctrl-click removes. "
+                    "On a converted city the grid stays; what you add here fills beside it.",
         "fill": "The boundary fills with buildings. Change the settings to re-roll; draw a shape to mix it in.",
         "districts": "Pick a colour, select buildings, Apply. Colours stay on the ground when the fill changes.\n"
                      "Click a building, drag a box or Alt-drag a lasso; Shift adds to the selection.",
-        "roads": "Pick Highway or Road, click points, Enter finishes. Ctrl-click a road removes it; Shift-click "
+        "roads": "Pick Highway or Road and a Mode: Points (click, Enter finishes), Freehand (drag a stroke) or Bezier (click an "
+                 "anchor, drag to pull its handle, Enter finishes). Ctrl-click a road removes it; Shift-click "
                  "selects it to set its width. Blocks a road closes re-lay into rows.",
         "open": "Pick Lake or Park (or River or Sea); drag freehand or click points, Enter finishes. A river follows the line "
                 "(Width) and runs on past both ends; a sea lies on one side of the coast line you draw. Ctrl-click a "
@@ -40,8 +43,39 @@ HELP = {"boundary": "Click cells to add them; touching cells form one area. Free
                    "a road runs over (Move, Shrink or Release). Progress marks a district's state; it travels with the publish.",
         "lookdev": "Pick the light, then a district or select buildings and set their lit windows and wear. Select "
                    "something in the viewport or a Karma render and press Locate to find it here."}
+# 1.34 styles: the paper, grid, ink (outlines and text), the boundary tint, a building with no district, asphalt, water,
+# lakes, lawns and walls, and the district colours of the map (window only: the city's own colours never change).
+# Sampled from the owner's reference sheets: navy and cream blueprint, charcoal line sheet, midnight line sheet, neon sheet.
+STYLE_KEYS = ("PAPER", "GRID", "INK", "WATER", "LAND", "PLAIN", "ASPHALT", "LAKE", "LAWN", "WALL")
+STYLES = {
+    "classic": dict(PAPER=PAPER, GRID=GRID, INK=INK, WATER=WATER, LAND=LAND, PLAIN=PLAIN, ASPHALT=ASPHALT, LAKE=LAKE, LAWN=LAWN,
+                    WALL=WALL, zones={}),
+    "blueprint": dict(PAPER="#123f66", GRID="#1c5483", INK="#eadcae", WATER="#3a8fb7", LAND="#f0dfb0", PLAIN="#c9b88a",
+                      ASPHALT="#0f3050", LAKE="#3a8fb7", LAWN="#8fb87a", WALL="#c9b88a",
+                      zones=dict(residential="#f2d543", commercial="#3f86e8", skyscraper="#db3b5e", industrial="#7c55cc")),
+    "charcoal": dict(PAPER="#06141b", GRID="#102630", INK="#d8dde0", WATER="#2f6f86", LAND="#1b2b32", PLAIN="#3b4a52",
+                     ASPHALT="#0b1d25", LAKE="#2f6f86", LAWN="#3f6b4f", WALL="#6b7a82",
+                     zones=dict(residential="#c9b45a", commercial="#5b8fc7", skyscraper="#c76a6a", industrial="#8c7cc4")),
+    "midnight": dict(PAPER="#08204a", GRID="#12336e", INK="#dbe6f5", WATER="#3d7fc0", LAND="#12306a", PLAIN="#4a6590",
+                     ASPHALT="#061938", LAKE="#3d7fc0", LAWN="#4f8f7a", WALL="#7f93b5",
+                     zones=dict(residential="#f0d37a", commercial="#4f8cff", skyscraper="#e85d7a", industrial="#8f6df0")),
+    "neon": dict(PAPER="#030f26", GRID="#0a2547", INK="#35d4ff", WATER="#1f78c8", LAND="#0b2a4f", PLAIN="#1f5a85",
+                 ASPHALT="#05152c", LAKE="#1f78c8", LAWN="#2f9f7a", WALL="#2d7298",
+                 zones=dict(residential="#f2d12e", commercial="#2f8cff", skyscraper="#ff3b5c", industrial="#8a4dff")),
+}
+STYLE_LABELS = (("classic", "Classic"), ("blueprint", "Blueprint Blue"), ("charcoal", "Charcoal"), ("midnight", "Midnight"),
+                ("neon", "Neon"))
+
+
+def apply_style(name):
+    """Set the map colours (module level names) to the style `name`; an unknown name is Classic."""
+    st = STYLES.get(name) or STYLES["classic"]
+    globals().update({k: st[k] for k in STYLE_KEYS})
+    return st
+
+
 RINGS = ("district", "site", "cells", "zone_cells", "area_add", "shape_add", "lake_add", "park_add",
-         "lot_edit")  # drawn as closed rings
+         "lot_edit", "cut_add")  # drawn as closed rings
 
 
 def _pen(colour, width=1.0, cosmetic=True, style=None, alpha=255):
@@ -116,12 +150,6 @@ class ButtonBar(QtWidgets.QWidget):
         self.lay.addStretch(1)
         self.set_current(current if current in self.keys else (self.keys[0] if self.keys else None))
 
-    def set_disabled(self, keys, why=""):
-        """1.32: the buttons of `keys` are greyed out (a converted city has no Boundary or Fill)."""
-        for k, b in zip(self.keys, self.buttons):
-            b.setEnabled(k not in keys)
-            b.setToolTip(why if k in keys else "")
-
     def set_current(self, key):
         for k, b in zip(self.keys, self.buttons):
             b.setChecked(k == key)
@@ -142,16 +170,24 @@ class MapView(QtWidgets.QGraphicsView):
         self.setDragMode(QtWidgets.QGraphicsView.NoDrag)
         self.setBackgroundBrush(_brush(PAPER))
         self.setMouseTracking(True)
+        self.setViewportUpdateMode(QtWidgets.QGraphicsView.FullViewportUpdate)  # 1.34: nothing is left behind while the view pans
         self.L, self._pan, self._fitted, self.user_view = None, None, False, False
+        self.views = {}  # 1.34: the zoom and pan the artist left on each city node (transform, centre), by node path
 
     # ---- drawing
     def set_layers(self, L, zone_colours=None, cell_grid=False):
+        keep = self.user_view and self.L is not None  # 1.34: every redraw keeps the zoom and the pan the artist chose
+        if keep:
+            t0, c0 = QtGui.QTransform(self.transform()), self.mapToScene(self.viewport().rect().center())
         self.L = L
         sc = self.scene()
         sc.clear()
         x0, z0, x1, z1 = L["bounds"]
         pad = max(50.0, .08 * max(x1 - x0, z1 - z0), 3 * L["grid"])
         sc.setSceneRect(x0 - pad, z0 - pad, x1 - x0 + 2 * pad, z1 - z0 + 2 * pad)
+        if keep:
+            self.setTransform(t0)
+            self.centerOn(c0)
         step = L["grid"] if cell_grid else 10 ** math.floor(math.log10(max(x1 - x0, z1 - z0, 10.0) / 4))
         gx0, gz0 = math.floor((x0 - pad) / step) * step, math.floor((z0 - pad) / step) * step
         gx = [gx0 + i * step for i in range(int((x1 - gx0 + pad) / step) + 2)]
@@ -187,6 +223,8 @@ class MapView(QtWidgets.QGraphicsView):
             sc.addPath(_path([q for _, q in L["nofit"]]), _pen(NOFIT, 1.5), _brush(NOFIT, 200, QtCore.Qt.BDiagPattern))
         if L.get("impact"):  # 1.25: lots the pending proposals change (cross-hatched)
             sc.addPath(_path([q for _, q in L["impact"]]), _pen(PROPOSAL, 1.5), _brush(PROPOSAL, 200, QtCore.Qt.DiagCrossPattern))
+        if L.get("cuts"):  # 1.34: parts taken out of a converted city (hatched)
+            sc.addPath(_path([r for _, r, _ in L["cuts"]]), _pen(CUT, 1.5), _brush(CUT, 160, QtCore.Qt.BDiagPattern))
         if L.get("gwater"):  # 1.32: the water of a map (rivers, the sea), under everything drawn on it
             sc.addPath(_path(L["gwater"]), _pen(LAKE, 1), _brush(LAKE))
         for _, ring, band in L.get("lakes", ()):  # 1.22: the band, then the park lawns, then the water over both
@@ -257,6 +295,21 @@ class MapView(QtWidgets.QGraphicsView):
         t.setPos(x, z)
         return t
 
+    def remember(self, key):
+        """1.34: keep the artist's view of the node at path `key` (only when they set one)."""
+        if key and self.L is not None and self.user_view:
+            self.views[key] = (QtGui.QTransform(self.transform()), self.mapToScene(self.viewport().rect().center()))
+
+    def restore(self, key):
+        """1.34: the view left on the node at path `key`; False when there is none (the plan is framed instead)."""
+        v = self.views.get(key)
+        if v is None:
+            return False
+        self.setTransform(v[0])
+        self.centerOn(v[1])
+        self._fitted = self.user_view = True
+        return True
+
     def fit(self):
         if self.L:
             x0, z0, x1, z1 = self.L["bounds"]
@@ -267,26 +320,6 @@ class MapView(QtWidgets.QGraphicsView):
         super().resizeEvent(event)
         if not self.user_view:  # keep the plan framed until the artist pans or zooms
             self.fit()
-
-    def drawForeground(self, painter, rect):  # scale bar and north arrow, fixed on screen
-        painter.save()
-        painter.resetTransform()
-        scale = self.transform().m11() or 1.0
-        nice = 10 ** math.floor(math.log10(150 / scale))
-        nice *= 5 if 150 / scale >= 5 * nice else 2 if 150 / scale >= 2 * nice else 1
-        px, y = nice * scale, self.viewport().height() - 22
-        painter.setPen(_pen(INK, 2))
-        painter.drawLine(QtCore.QPointF(16, y), QtCore.QPointF(16 + px, y))
-        for t in (0, .5, 1):
-            painter.drawLine(QtCore.QPointF(16 + px * t, y - 5), QtCore.QPointF(16 + px * t, y + 5 * (t != .5)))
-        painter.drawText(QtCore.QPointF(16, y - 8), "0")
-        painter.drawText(QtCore.QPointF(16 + px - 20, y - 8), "%g m" % nice)
-        nx = self.viewport().width() - 30
-        painter.setBrush(_brush(INK))
-        painter.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(nx, 14), QtCore.QPointF(nx + 8, 40), QtCore.QPointF(nx, 34),
-                                             QtCore.QPointF(nx - 8, 40)]))
-        painter.drawText(QtCore.QPointF(nx - 4, 54), "N")
-        painter.restore()
 
     # ---- picking
     def tolerance(self):
@@ -548,13 +581,17 @@ class Tool:
 
 class BoundaryTool(Tool):
     """1 Boundary: Cells (a click adds the cell under it), Free and Grid (click points, Enter closes an area; Grid snaps
-    to the cell corners). Ctrl-click removes the cell under the cursor, else the drawn area there."""
+    to the cell corners), Cut (1.34: click points, Enter takes that part out of the city; Also Cut Streets takes its streets
+    too). Ctrl-click removes the cell under the cursor, else the drawn area or cut there."""
     closed = True
 
     def settings(self, form):
-        self.mode = ButtonBar((("cells", "Cells"), ("free", "Free"), ("grid", "Grid")))
+        self.mode = ButtonBar((("cells", "Cells"), ("free", "Free"), ("grid", "Grid"), ("cut", "Cut")))
         self.mode.changed.connect(self.set_mode)
         form.addRow(self.mode)
+        self.streets = QtWidgets.QCheckBox("Also Cut Streets")
+        self.streets.setToolTip("A cut takes the buildings inside it; with this on, the streets inside go too.")
+        form.addRow(self.streets)
         self.cell = self.spin(form, "Cell Size", self.size(), 10, 1000, 10, "Metres; also the Grid spacing. Remove the "
                               "cells before changing it.")
         self.cell.valueChanged.connect(self._cell_size)
@@ -581,6 +618,8 @@ class BoundaryTool(Tool):
                 self.say("Nothing to remove here.")
             elif hit[0] == "cell":
                 self.panel.run(lambda: self.panel.commit("cells", {"remove": [hit[1]]}))
+            elif hit[0] == "cut":
+                self.panel.run(lambda: self.panel.commit("cut_remove", {"cid": hit[1]}))
             else:
                 self.panel.run(lambda: self.panel.commit("area_remove", {"aid": hit[1]}))
             return
@@ -598,7 +637,10 @@ class BoundaryTool(Tool):
             Tool.event(self, kind, x, z, ev)
 
     def finish(self, pts):
-        self.panel.commit("area_add", {"pts": pts})
+        if self.mode.current() == "cut":
+            self.panel.commit("cut_add", {"pts": pts, "streets": self.streets.isChecked()})
+        else:
+            self.panel.commit("area_add", {"pts": pts})
 
     def _cell_size(self, v):
         try:
@@ -759,11 +801,17 @@ class RoadTool(Tool):
     """4 Roads (1.22): Highway or Road, click points, Enter finishes; points snap to road ends, junctions and streets
     within 10 px, or to the cell grid with Grid Snap. Ctrl-click a drawn road removes it. Shift-click any road (drawn or
     of the plan) selects it; Apply Width widens or narrows it (1.25, one road_edit: a proposal with Live Edits off). The
-    road type and Grid Snap are window state only: nothing cooks."""
+    road type and Grid Snap are window state only: nothing cooks. 1.34 Mode: Points (as before), Freehand (drag a stroke;
+    it is simplified and smoothed) and Bezier (click an anchor, drag to pull its handle, Enter commits the curve); all three
+    commit a plain road."""
     closed = False
 
     def settings(self, form):
         self.rid = None
+        self.drag, self.anchors, self.pull = None, [], False
+        self.mode = ButtonBar((("points", "Points"), ("freehand", "Freehand"), ("bezier", "Bezier")))
+        self.mode.changed.connect(self.set_mode)
+        form.addRow(self.mode)
         self.type = ButtonBar((("highway", "Highway"), ("road", "Road")))
         self.type.set_current("road")
         form.addRow(self.type)
@@ -782,6 +830,12 @@ class RoadTool(Tool):
         apply_.clicked.connect(self.apply_width)
         form.addRow("Width", self.width)
         form.addRow(apply_)
+
+    def set_mode(self, mode):
+        self.mode.set_current(mode)
+        self.pts, self.drag, self.anchors, self.pull = [], None, [], False
+        self.bump()
+        self.panel.refresh()
 
     def apply_width(self):
         if self.rid is None:
@@ -820,12 +874,82 @@ class RoadTool(Tool):
         self.panel.run(lambda: self.panel.commit("remove_road", {"rid": road[0]}))
 
     def event(self, kind, x, z, ev):
+        mode = self.mode.current()
         if kind == "press" and ev.button() == QtCore.Qt.LeftButton:
-            self.click(x, z, bool(ev.modifiers() & QtCore.Qt.ControlModifier), bool(ev.modifiers() & QtCore.Qt.ShiftModifier))
+            ctrl, shift = bool(ev.modifiers() & QtCore.Qt.ControlModifier), bool(ev.modifiers() & QtCore.Qt.ShiftModifier)
+            if ctrl or shift or mode == "points":
+                self.click(x, z, ctrl, shift)
+            elif mode == "freehand":
+                self.drag = [(float(x), float(z))]
+            else:  # Bezier: an anchor; dragging pulls its out handle (the in handle mirrors it)
+                px, pz = self.place(x, z)
+                self.anchors.append([px, pz, 0.0, 0.0])
+                self.pull = True
+                self.bump()
+                self.panel.refresh()
+        elif kind == "move" and self.drag is not None:
+            self.drag.append((float(x), float(z)))
+            self.bump()
+            self.panel.refresh()
+        elif kind == "move" and self.pull:
+            a = self.anchors[-1]
+            a[2], a[3] = float(x) - a[0], float(z) - a[1]
+            self.bump()
+            self.panel.refresh()
+        elif kind == "release" and self.drag is not None:
+            d, self.drag = self.drag + [(float(x), float(z))], None
+            if len(d) > 3 and max(math.hypot(p[0] - d[0][0], p[1] - d[0][1]) for p in d) >= 5 * self.panel.map.tolerance() / 3:
+                self.pts = []
+                self.bump()
+                self.panel.run(lambda: self._road(self.panel.m.freehand_simplify(d)))
+            else:  # a click (no drag): a point, as in Points
+                self.click(*d[0])
+        elif kind == "release" and self.pull:
+            self.pull = False
+        elif kind == "double" and mode == "bezier":
+            self.key(QtCore.Qt.Key_Return)
         else:
             Tool.event(self, kind, x, z, ev)
 
+    def key(self, key):
+        if self.mode.current() != "bezier":
+            return Tool.key(self, key)
+        if key in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter):
+            a, self.anchors, self.pull = self.anchors, [], False
+            self.bump()
+            if len(a) >= 2:
+                self.panel.run(lambda: self._road(self.panel.m.bezier_flatten([(x, z, -hx, -hz, hx, hz) for x, z, hx, hz in a])))
+            elif a:
+                self.say("A Bezier road needs two anchors; this one was dropped.")
+                self.panel.refresh()
+            return True
+        if key == QtCore.Qt.Key_Backspace and self.anchors:
+            self.anchors.pop()
+        elif key == QtCore.Qt.Key_Escape:
+            self.anchors, self.pull = [], False
+        else:
+            return False
+        self.bump()
+        self.panel.refresh()
+        return True
+
+    def decorate(self, L):
+        if self.anchors:
+            if len(self.anchors) > 1:
+                L["proposals"].append(("ghost", "road", [list(p) for p in self.panel.m.bezier_flatten(
+                    [(x, z, -hx, -hz, hx, hz) for x, z, hx, hz in self.anchors])]))
+            for x, z, hx, hz in self.anchors:  # the handles, as thin lines through each anchor
+                if hx or hz:
+                    L["proposals"].append(("ghost", "road", [[x - hx, z - hz], [x + hx, z + hz]]))
+        elif self.drag and len(self.drag) > 1:
+            L["proposals"].append(("ghost", "road", [list(p) for p in self.drag]))
+        else:
+            Tool.decorate(self, L)
+
     def finish(self, pts):
+        self._road(pts)
+
+    def _road(self, pts):
         self.panel.commit("road", dict(pts=pts, **self.panel.m.BLUEPRINT_ROADS[self.type.current()]))
 
 
@@ -1377,7 +1501,15 @@ class BlueprintPanel(QtWidgets.QWidget):
         self.task = TaskPanel()
         self.task.setMinimumWidth(280)
         mid.addWidget(self.steps)
-        mid.addWidget(self.map, 3)
+        mapbox = QtWidgets.QWidget()
+        mv = QtWidgets.QVBoxLayout(mapbox)
+        mv.setContentsMargins(0, 0, 0, 0)
+        mv.setSpacing(0)
+        self.legend = QtWidgets.QLabel("")  # 1.34: the district colours in use, one swatch each
+        self.legend.setTextFormat(QtCore.Qt.RichText)
+        mv.addWidget(self.map, 1)
+        mv.addWidget(self.legend)
+        mid.addWidget(mapbox, 3)
         mid.addWidget(self.task, 1)
         root.addWidget(self.body, 1)
         bottom = QtWidgets.QHBoxLayout()
@@ -1388,15 +1520,23 @@ class BlueprintPanel(QtWidgets.QWidget):
         self.detail.setToolTip("Planning: plain massing, quick to cook. Built: the city with its Look settings (facades, "
                                "street dressing) on the same plan.")
         self.live.setToolTip("On: every edit is applied at once. Off: edits become dashed proposals until accepted.")
+        self.style = QtWidgets.QComboBox()
+        for k_, label_ in STYLE_LABELS:
+            self.style.addItem(label_, k_)
+        self.style.setToolTip("The look of this window: Classic paper, Blueprint Blue, Charcoal, Midnight or Neon. It changes "
+                              "the map only, never the city.")
+        self.style_name = "classic"
         fit = QtWidgets.QPushButton("Fit")
         fit.setToolTip("Frame the whole plan (F)")
         fit.clicked.connect(lambda: self.map.fit())
         bottom.addWidget(self.status, 1)
         bottom.addWidget(fit)
+        bottom.addWidget(self.style)
         bottom.addWidget(self.detail)
         bottom.addWidget(self.live)
         root.addLayout(bottom)
         self.steps.changed.connect(self.set_step)
+        self.style.activated.connect(lambda i: self.pick_style(self.style.itemData(i)))
         self.live.toggled.connect(lambda on: self.node is not None and self.node.parm("bp_live").set(on))
         self.detail.currentIndexChanged.connect(
             lambda i: self.node is not None and self.node.parm("bp_detail").set(("planning", "built")[i]))
@@ -1422,12 +1562,19 @@ class BlueprintPanel(QtWidgets.QWidget):
         return None
 
     def bind(self, node):
+        try:
+            old = self.node.path() if self.node is not None else None  # 1.34: the view goes with its node
+        except Exception:  # the node was deleted
+            old = None
+        self.map.remember(old)
         self.node, self.on_plan, self.tool = node, None, None
         self.m = node.hdaModule() if node is not None else None
         if self.m is not None and not hasattr(self.m, "fill_lots"):  # a city node older than 1.21: nothing to draw
             self.node, self.m = None, None
         self.key = None
-        self.map._fitted = False
+        self.map._fitted = self.map.restore(node.path() if node is not None else None)
+        if not self.map._fitted:
+            self.map.user_view = False
         self.refresh(force=True)
 
     def alive(self):
@@ -1458,7 +1605,32 @@ class BlueprintPanel(QtWidgets.QWidget):
             t = self.node.parmTuple("zone_color_" + z)
             if t is not None:
                 cols[z] = QtGui.QColor.fromRgbF(*t.eval()).name()
+        cols.update(STYLES.get(self.style_name, STYLES["classic"])["zones"])  # 1.34: a style's own district colours (map only)
         return cols
+
+    def pick_style(self, name):
+        """1.34: the artist picked a style: kept on the node (UI-only parameter, nothing cooks) and drawn at once."""
+        p = self.node.parm("bp_style") if self.alive() else None
+        if p is not None:
+            p.set(name)
+        self.set_style(name)
+
+    def set_style(self, name):
+        if name not in STYLES:
+            name = "classic"
+        self.style_name = name
+        apply_style(name)
+        self.map.setBackgroundBrush(_brush(PAPER))
+        self.style.blockSignals(True)
+        self.style.setCurrentIndex(max(0, self.style.findData(name)))
+        self.style.blockSignals(False)
+        self.legend.setStyleSheet("background:%s;color:%s;padding:3px 8px" % (PAPER, INK))
+        self.key = None  # redraw with the new colours
+
+    def draw_legend(self, L, cols):
+        used = sorted({d[1] for d in L["districts"]} | {q[2] for q in L["lots"] if q[2] and q[2] != "gone"})
+        self.legend.setText("&nbsp;&nbsp;".join('<span style="color:%s">&#9632;</span> %s' % (cols.get(z, PLAIN), z) for z in used))
+        self.legend.setVisible(bool(used))
 
     def refresh(self, force=False):
         if not self.alive():
@@ -1479,17 +1651,13 @@ class BlueprintPanel(QtWidgets.QWidget):
             self.status.setText("%s plans with %s. Start a Blueprint city to draw its outline and fill it with buildings."
                                 % (self.node.path(), self.node.parm("plan_source").evalAsString()))
             return
-        text = self.node.parm("authored").evalAsString()  # 1.32 Convert to Blueprint: the layout is fixed; parsed only when the data changed
-        if getattr(self, "conv_text", None) != text:
-            self.conv_text, self.conv = text, self.m.blueprint_converted(self.m.authored_load(text))
-        conv = self.conv
-        self.steps.set_disabled(("boundary", "fill") if conv else (), "Converted city: the layout is fixed. Set Plan back to restore the original.")
-        if conv and self.steps.current() in ("boundary", "fill"):
-            self.set_step("districts")
         ix = self.m.lot_index(self.root())
         self._follow_link()
         p = self.node.parm
-        key = (ix["serial"] if ix else 0, p("authored").evalAsString(), p("blueprint").evalAsString(), self.sel,
+        want = p("bp_style").evalAsString() if p("bp_style") is not None else self.style_name  # 1.34
+        if want != self.style_name:
+            self.set_style(want)
+        key = (self.style_name, ix["serial"] if ix else 0, p("authored").evalAsString(), p("blueprint").evalAsString(), self.sel,
                getattr(self.tool, "serial", 0))
         if key == self.key and not force:
             return
@@ -1502,7 +1670,9 @@ class BlueprintPanel(QtWidgets.QWidget):
         if self.tool is not None:
             self.tool.decorate(L)
         grid = self.steps.current() == "boundary" or isinstance(self.tool, RoadTool) and self.tool.snap.isChecked()
-        self.map.set_layers(L, self.colours(), cell_grid=grid)
+        cols = self.colours()
+        self.map.set_layers(L, cols, cell_grid=grid)
+        self.draw_legend(L, cols)
         self.live.blockSignals(True)
         self.live.setChecked(bool(self.node.evalParm("bp_live")))
         self.live.blockSignals(False)

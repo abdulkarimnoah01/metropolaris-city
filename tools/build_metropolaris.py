@@ -1,4 +1,4 @@
-"""Build otls/metropolaris_city_1.33.hda from src/, plus the demo HIP and published USD. Run with hython.
+"""Build otls/metropolaris_city_1.34.hda from src/, plus the demo HIP and published USD. Run with hython.
 
     hython tools/build_metropolaris.py
 """
@@ -17,8 +17,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))).replace("\\",
 # otls/ beside the HIP: Houdini scans $HIP/otls on load, so the project folder can move
 # METROPOLARIS_OTLS_DIR builds into another folder (e.g. otls/h20.5 with an older Houdini) and skips the demo files
 OTLS = os.environ.get("METROPOLARIS_OTLS_DIR", "").replace("\\", "/") or ROOT + "/otls"
-HDA = OTLS + "/metropolaris_city_1.33.hda"
-ATMO_LAYER = "metropolaris::atmolayer::1.33"  # stored in HDA beside the city
+HDA = OTLS + "/metropolaris_city_1.34.hda"
+ATMO_LAYER = "metropolaris::atmolayer::1.34"  # stored in HDA beside the city
 HIP = ROOT + "/metropolaris_demo_v003.hip"
 PY = hou.scriptLanguage.Python
 
@@ -437,6 +437,10 @@ BLUEPRINT = folder("Blueprint",  # 1.21: guided city creation, the first tab
     menu("bp_detail", "Detail", ("planning", "built"), ("Planning", "Built"),
          "Planning: plain massing and light streets, quick to cook while planning. Built: the city with its Look settings "
          "(facades, rooftops, street dressing and life) on the same plan."),
+    menu("bp_style", "Blueprint Style", ("classic", "blueprint", "charcoal", "midnight", "neon"),
+         ("Classic", "Blueprint Blue", "Charcoal", "Midnight", "Neon"),
+         "The look of the Blueprint window (1.34): Classic paper, Blueprint Blue, Charcoal, Midnight or Neon. It changes the "
+         "map only, never the city, and cooks nothing."),
     hou.ToggleParmTemplate("bp_live", "Live Edits", default_value=True,
                            help="On: every Blueprint edit is applied at once. Off: edits wait as dashed proposals, "
                                 "previewed in the viewport, until Accept Proposals."),
@@ -1007,7 +1011,7 @@ out = sub.node("output0") or sub.createNode("output", "output0")
 out.setInput(0, over)
 sub.layoutChildren()
 
-node = sub.createDigitalAsset(name="metropolaris::city::1.33", hda_file_name=HDA, description="Metropolaris",
+node = sub.createDigitalAsset(name="metropolaris::city::1.34", hda_file_name=HDA, description="Metropolaris",
                               min_num_inputs=0, max_num_inputs=1, ignore_external_references=True, create_backup=False)
 d = node.type().definition()
 d.setParmTemplateGroup(ptg)

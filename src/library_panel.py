@@ -236,6 +236,17 @@ class LibraryPanel(QtWidgets.QWidget):
         for view in (self.table, self.grid):  # Deploy Asset: drag an asset onto a building in the viewport
             view.setDragEnabled(True)
             view.startDrag = self.start_drag
+        sel = QtWidgets.QHBoxLayout()  # 1.34: Category and Type menus that always act on the selected assets
+        self.sel_cat, self.sel_type = QtWidgets.QComboBox(), QtWidgets.QComboBox()
+        self.sel_cat.setToolTip('Set the category of every selected asset (table or thumbnails)')
+        self.sel_type.setToolTip('Set the type of every selected asset: the types all their categories allow')
+        sel.addWidget(self.sel_cat, 1)
+        sel.addWidget(self.sel_type, 1)
+        self.sel_cat.activated.connect(self.sel_category_picked)
+        self.sel_type.activated.connect(self.sel_type_picked)
+        body.addLayout(sel)
+        for view in (self.table, self.grid):
+            view.itemSelectionChanged.connect(self.selection_menus)
         bulk = QtWidgets.QHBoxLayout()  # the selected rows at once
         self.tag_edit = QtWidgets.QLineEdit()
         self.tag_edit.setPlaceholderText('tag, e.g. brick, pre-war, glass')
@@ -330,6 +341,39 @@ class LibraryPanel(QtWidgets.QWidget):
             self._dirty = False
             self.save()
         self.toggle.setText('ASSET LIBRARY   %d' % len(self.data['assets']))
+        self.selection_menus()
+
+    def selection_menus(self):
+        """1.34: refill the Category and Type menus above the table for the selected assets (disabled with none selected)."""
+        if not hasattr(self, 'sel_type'):  # the category menu refilled the list while the panel was still being built
+            return
+        assets = self.selected_assets()
+        for box in (self.sel_cat, self.sel_type):
+            box.blockSignals(True)
+            box.clear()
+            box.setEnabled(bool(assets))
+        self.sel_cat.addItem('Set category...', None)
+        self.sel_type.addItem('Set type...', None)
+        if assets:
+            for name in all_categories(self.data):
+                self.sel_cat.addItem(self.chip(name), name, name)
+            self.sel_cat.addItem('New category...', NEW_ITEM)
+            for typ in common_types(self.data, assets):
+                self.sel_type.addItem(typ, typ)
+            if len({a.get('category') for a in assets}) == 1:  # a new type belongs to one category
+                self.sel_type.addItem('New type...', NEW_ITEM)
+        for box in (self.sel_cat, self.sel_type):
+            box.blockSignals(False)
+
+    def sel_category_picked(self, index):
+        value = self.sel_cat.itemData(index)
+        if value is not None:
+            self.category_picked(None, value)
+
+    def sel_type_picked(self, index):
+        value = self.sel_type.itemData(index)
+        if value is not None:
+            self.type_picked(None, value, self.sel_type.itemText(index))
 
     def make_thumbnail(self, asset):
         """Render a thumbnail once into the library's thumbs folder (a file that cannot be drawn is marked nothumb)."""
@@ -486,7 +530,7 @@ class LibraryPanel(QtWidgets.QWidget):
 
     def new_type(self, asset_id):
         """1.33: add a type to the row's category (a label: Deploy matches the built-in types only) and give it to the selected rows."""
-        asset = find_asset(self.data, asset_id)
+        asset = find_asset(self.data, asset_id) if asset_id else next(iter(self.selected_assets()), None)  # 1.34: None = the selection
         name = self.ask_text('New type', 'Type name') if asset else None
         if name:
             try:
@@ -501,8 +545,10 @@ class LibraryPanel(QtWidgets.QWidget):
     def apply_to_selection(self, asset_id, category=None, type=None):
         """1.33: set a category and / or a type on every selected row (only the clicked row when it is not selected), one save."""
         ids = [a['id'] for a in self.selected_assets()]
-        if asset_id not in ids:
+        if asset_id is not None and asset_id not in ids:
             ids = [asset_id]
+        if not ids:
+            return self.say('Select assets first.')
         try:
             result = set_assets(self.data, ids, category=category, type=type)
         except ValueError as error:
@@ -526,6 +572,8 @@ class LibraryPanel(QtWidgets.QWidget):
             if self.table.item(row, 0).data(QtCore.Qt.UserRole) in ids:
                 self.table.selectionModel().select(self.table.model().index(row, 0),
                                                    QtCore.QItemSelectionModel.Select | QtCore.QItemSelectionModel.Rows)
+        self.selection_menus()
+
     def show_view(self, thumbs):
         _thumbs[0] = thumbs
         self.grid.setVisible(thumbs)

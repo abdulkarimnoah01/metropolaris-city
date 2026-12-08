@@ -14,7 +14,8 @@ Every feature, tab and tool of the two assets. Start with the [README](../README
    **Convert To Blueprint** (1.32, Plan tab): a city laid out from a grid, curves or a GeoJSON file becomes a Blueprint.
    The plan's streets, footprints and zone areas are frozen into the node (`authored["site"]["plan"]`) and Plan
    switches to *Blueprint*: every building and street keeps its id, position, height and zone, old locks and edits
-   still hit, and the Blueprint window opens on it. Steps 1 Boundary and 2 Fill are disabled (the layout is fixed);
+   still hit, and the Blueprint window opens on it. Since 1.34 steps 1 Boundary and 2 Fill stay open: a boundary drawn beside the frozen layout fills with new
+   buildings (the converted ones never move) and a Cut takes parts away, see [Blueprint 1.34](#blueprint-134);
    Districts, Roads, Lakes & Parks, Buildings, Cameras, Assets, Dress, Lookdev and Publish work. The source file is not
    read again. Plan back to Street Grid / GIS File brings the original layout back (Blueprint edits made since, such as roads, lakes and building edits, stay in the node and keep applying).
    One undo step. A lake or park added afterwards removes the buildings it overlaps, as a drawn road does. Demo:
@@ -73,7 +74,7 @@ rooftop items, props or road detail; streets without vehicles, trees, lights, fu
 - **1 Boundary**: "Click cells to add them; touching cells form one area. Free and Grid draw an area: click points,
   Enter closes. Ctrl-click removes." *Cells* adds the square under the click (Cell Size, default 100 m; it cannot change
   while cells exist), *Free* draws a polygon, *Grid* draws one snapped to the cell corners. Ctrl-click removes the cell
-  under the cursor, else the drawn area there.
+  under the cursor, else the drawn area or cut there. 1.34 *Cut* (see Blueprint 1.34 below) takes a part out of the city.
 - **2 Fill**: "The boundary fills with buildings. Change the settings to re-roll; draw a shape to mix it in." Each cell
   is cut into a mosaic of footprints between *Smallest* and *Largest Footprint* with a *Gap* between them; *Density*
   (buildings per hectare) keeps that share and leaves the rest open ground (the sizes win: above what they allow, the
@@ -83,7 +84,7 @@ rooftop items, props or road detail; streets without vehicles, trees, lights, fu
 - **3 Districts**: "Pick a colour, select buildings, Apply. Colours stay on the ground when the fill changes." Click a
   building, drag a box or Alt-drag a lasso (Shift adds); *Apply* paints the 10 m ground cells under them with the
   district, which applies its full zone rules (park and farm included: a park keeps no buildings). *none* clears.
-- **4 Roads** (1.22): "Pick Highway or Road, click points, Enter finishes. Ctrl-click a road removes it; Shift-click
+- **4 Roads** (1.22; 1.34 Mode Points / Freehand / Bezier): "Pick Highway or Road, click points, Enter finishes. Ctrl-click a road removes it; Shift-click
   selects it to set its width. Blocks a road closes re-lay into rows." Shift-click any road (drawn or of the plan),
   set *Width* and press *Apply Width* (1.25): one `road_edit`, a proposal while Live Edits is off. *Highway* is 30 m wide (four lanes, a centre divider), *Road* 12 m (two lanes). Points snap
   to road ends, junctions and streets within 10 px, or to the cell grid with *Grid Snap*; Backspace removes the last
@@ -283,6 +284,21 @@ keys are Houdini hotkeys (Hotkey Editor, *metropolaris_city_1_16*: one context p
 dict(authored=text))`, with `authored_paint_zone`, `authored_paint_height`, `authored_paint_density`, `authored_set`,
 `authored_add_road`, `authored_remove_road`, `authored_add_district`, `authored_remove_district`, `authored_paint_reseed`,
 `authored_override`, `authored_sculpt` and `lot_index` in `src/metropolaris.py`.
+
+## Blueprint 1.34
+- **A converted city is a full Blueprint.** Boundary and Fill stay open after Convert To Blueprint. Draw cells, a Free or Grid area
+  beside the frozen layout and it fills with new buildings; the converted buildings, districts and streets stay exactly where they
+  were. **Cut** (step 1, next to Cells / Free / Grid): click points, Enter takes that part out of the city, buildings whose centre
+  is inside go; tick **Also Cut Streets** and the streets inside go too, clipped at the cut's edge. Ctrl-click a cut removes it.
+- **Roads: Points, Freehand, Bezier** (step 4 Mode). Freehand: drag a stroke, it is simplified and smoothed. Bezier: click an anchor,
+  drag to pull its handle (the other side mirrors it), Enter commits the curve. Highway and Road apply to all three; the road stays
+  an ordinary polyline (at most 400 points), so Width, Remove and every other edit work on it.
+- **Asset Library, several assets at once.** Select rows (or tiles); the Category and Type menus above the table set every selected
+  asset (the Type menu lists the types all of them allow).
+- **Styles.** Style menu at the bottom of the window: Classic, Blueprint Blue, Charcoal, Midnight, Neon. It changes the window only
+  (`bp_style`; nothing cooks). A small colour legend sits under the map.
+- **A steadier window.** A redraw keeps your zoom and pan, the view is remembered for each city node, and the north arrow and
+  scale bar are gone.
 
 ## Density and Variation (1.33)
 - **Arch / Density tab.** Region and Build On Every Parcel are gone from the node (a scene that stores one builds as before). Density
