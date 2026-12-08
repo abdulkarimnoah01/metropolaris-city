@@ -4,6 +4,7 @@ Everything except cook(), publish() and features_from_sop() is pure pxr and
 runs in any hython/usd python. Stage space: metres, Y up, east = +X, north = -Z.
 """
 import bisect
+import collections
 import csv
 import heapq
 import fnmatch
@@ -25,7 +26,7 @@ ROAD_WIDTHS = {"motorway": 14, "trunk": 14, "primary": 12, "secondary": 9, "tert
                "residential": 7, "unclassified": 6, "living_street": 5, "motorway_link": 6,
                "trunk_link": 6, "cycleway": 2, "service": 4, "footway": 3, "pedestrian": 4, "steps": 2, "path": 2}
 ROAD_CLASSES = ("primary", "secondary", "tertiary", "residential", "service")  # 1.15 Road Draw menu, widest first
-ROAD_KINDS = ("street", "bridge", "underpass", "highway")  # 1.21 Blueprint: stored and drawn; decks still come from level
+ROAD_KINDS = ("street", "bridge", "underpass", "highway", "rail")  # 1.21 Blueprint: stored and drawn; decks still come from level; 1.37 rail: a railway, built as a rail feature
 SITE_KEYS = ("boundary", "water", "protected", "entries", "cameras")  # 1.21 Blueprint Site stage (authored["site"])
 SITE_FILL_KEYS = ("cell", "cells", "areas", "shapes", "lakes", "parks", "plan", "cuts")  # 1.21 Blueprint: boundary, custom shapes; 1.22 lakes, parks; 1.34 cuts
 FILL_CELL = 100.0  # metres: default size of a boundary cell (and of the Grid Snap grid)
@@ -60,6 +61,8 @@ LOOKS = {"day": (4.0, (1, .95, .86), 50, .9, (.55, .72, 1), .3, 0.0),
          "plan": (4.0, (1, 1, 1), 50, 1.1, (.9, .92, 1), 0.0, 0.0)}
 # material: base colour, roughness, metalness, emission colour, emission source (None/"sign"/"window")
 MATS = {"concrete": ((.55, .54, .52), .8, 0, None, None), "grass": ((.16, .36, .12), .95, 0, None, None),
+        "sand": ((.76, .68, .48), .95, 0, None, None),  # 1.36 a shore's beach
+        "ballast": ((.36, .34, .32), .98, 0, None, None),  # 1.37 a railway's stone bed
         "metal": ((.4, .42, .45), .35, 1, None, None),
         "glass": ((.05, .07, .1), .1, 0, (1, .78, .45), "window"),
         "road": ((.08, .08, .09), .7, 0, None, None),
@@ -210,11 +213,11 @@ def vary_lot(P, zone, rid, l, l0):
 # camera distance (m) beyond which a layer is not generated, when a detail camera is set
 LOD_DIST = dict(lights=2500, furniture=400, trees=1800, vehicles=900, people=350, rooftop=1000, props=300,
                 facade=1200, roaddetail=300, utilities=1500, signals=1200, cables=800, weathering=900, micro=300,
-                promenade=1500)  # 1.23 11 Dress: lamps, benches and a railing along the water
+                promenade=1500, paint=700, rails=800)  # 1.23 11 Dress: lamps, benches and a railing along the water; 1.36 paint: the viewport stripes; 1.37 rails: a railway's sleepers
 DEFAULTS = dict(city_root="/World/City", tile_size=250.0, seed_layout=1, level_height=8.0, road_width=8.0,
                 sidewalk=3.0, deck_thickness=1.0, support_spacing=30.0, lot_frontage=26.0, lot_depth=28.0,
                 lot_rows=6, lot_method="frontage", lay_facades=0, region="generic", min_height=12.0, max_height=120.0, skyline_radius=180.0, seed_massing=1,
-                infill=1, lay_roads=1, road_wear=.25, lay_lights=1, lay_furniture=1, lay_trees=1, lay_vehicles=1, lay_people=1,
+                infill=1, lay_roads=1, road_wear=.25, view_paint=0, lay_rails=0, rail_spacing=.6, lay_lights=1, lay_furniture=1, lay_trees=1, lay_vehicles=1, lay_people=1,
                 lay_rooftop=1, lay_props=1, dens_vehicles=1.0, dens_people=1.0, dens_trees=1.0, dens_furniture=1.0,
                 terrain_relief=0.0, terrain_scale=900.0, seed_terrain=1, lay_water=0, water_level=8.0,
                 lay_utilities=0, lay_roaddetail=0, lay_weathering=0, weather_amount=.5, seed_weather=1, lay_micro=0, atmo_sky=0, atmo_fog=0, fog_visibility=6000.0, fog_height=250.0, fog_color=(.85, .88, .92),
@@ -225,7 +228,7 @@ DEFAULTS = dict(city_root="/World/City", tile_size=250.0, seed_layout=1, level_h
                 cam_distcull=0, cam_maxdist=3000.0, cam_density=0, cam_dnear=300.0, cam_dfar=2000.0, cam_dmin=.2, cam_seed=1,
                 lod_on=0, lod_by="distance", lod_d1=250.0, lod_d2=600.0, lod_d3=1500.0, lod_s1=.3, lod_s2=.1, lod_s3=.03,
                 lodg_on=1, lodg_1=50, lodg_2=20, lodg_proxy="boxes", lodg_3=5, lodg_min=12, lod_dir="", lod_primvar=0, display="instances",
-                lib_fill=0, view_proxy="off", view_pct=1.0, merge_on=0, lot_cover=0.0, parcel_fill=0, park_density=0.0, bank_margin=0.0,
+                lib_fill=0, view_proxy="off", view_pct=1.0, merge_on=0, aov_ids=0, aov_light=0, lot_cover=0.0, parcel_fill=0, park_density=0.0, bank_margin=0.0,
                 authored="", rules_zones="", bp_preview="",
                 fill_on=0, fill_density=40.0, fill_min=10.0, fill_max=40.0, fill_gap=4.0, seed_fill=1, fill_shapes=0.0,
                 lay_promenade=0, promenade_spacing=25.0, dress_curb=0.0,  # 1.23 11 Dress
@@ -1533,6 +1536,35 @@ def _ribbon(pts, width, thick, drape=None):
     return P, [4] * (len(idx) // 4), idx
 
 
+RAIL_GAUGE, RAIL_HEAD, RAIL_H = 1.435, .1, .18  # 1.37 Railways, metres: standard gauge, rail head width, rail height (the Rail Flow cross section, boxed)
+RAIL_SLEEPER = (.26, .14, 2.6)  # sleeper width along the track, height, length across it
+
+
+def rail_parts(pts, width, spacing):
+    """1.37 Railways: what stands on a rail bed (the ballast ribbon is the street ribbon). `pts` [(x, y, z), ...] are the centre line at the
+    bed's surface, `width` the bed's. Returns (rails, sleepers): `rails` is one boxed mesh (points, counts, indices) of the two rails
+    (a box a rail head wide, RAIL_H high, on the sleepers); `sleepers` are PointInstancer rows (id, 0, position, yaw, scale) of unit
+    cubes, one every `spacing` metres, as long as the bed allows. Rail Flow's fasteners, bank and noise are left out: a city sees none."""
+    top = RAIL_SLEEPER[1] + RAIL_H  # rail tops above the bed
+    rails, o = ([], [], []), 0
+    for s in (1, -1):
+        off = []
+        for i, p in enumerate(pts):
+            a, b = pts[max(i - 1, 0)], pts[min(i + 1, len(pts) - 1)]
+            tx, tz = b[0] - a[0], b[2] - a[2]
+            l = math.hypot(tx, tz) or 1.0
+            off.append((p[0] - tz / l * s * RAIL_GAUGE / 2, p[1] + top, p[2] + tx / l * s * RAIL_GAUGE / 2))
+        P, c, ix = _ribbon(off, RAIL_HEAD, RAIL_H)
+        rails[0].extend(P)
+        rails[1].extend(c)
+        rails[2].extend(i + o for i in ix)
+        o += len(P)
+    ln = min(RAIL_SLEEPER[2], width * .85)
+    sleepers = [("s%d" % k, 0, (p[0], p[1], p[2]), math.atan2(-t[1], t[0]), (RAIL_SLEEPER[0], RAIL_SLEEPER[1], ln))
+                for k, (p, t) in enumerate(_walk(pts, spacing, spacing / 2))]
+    return rails, sleepers
+
+
 def ribbon_uv(pts, width):
     """1.35: texture coordinates of a street ribbon (_ribbon's L then R vertices). Returns (u, v): u = metres along the centre line at
     each point (a doubled point repeats it, it never goes back), v = (left edge, right edge) = (+width / 2, -width / 2)."""
@@ -1665,6 +1697,7 @@ def _tree_instancer(stage, path, inst):
 PROXY = {
     "light": [(_prism([(-.09, .09, 0, 8, -.09, .09), (0, 1.8, 7.8, 7.95, -.06, .06)]), "metal"),
               (_prism([(1.3, 1.95, 7.62, 7.8, -.18, .18)]), "lamp")],
+    "stripe": [(_prism([(-.5, .5, 0, 1, -.5, .5)]), "paint")],  # 1.36: a unit box, scaled per stripe (viewport paint)
     "hydrant": [(_prism([(-.15, .15, 0, .7, -.15, .15), (-.22, .22, .45, .55, -.08, .08)]), "hydrant")],
     "bin": [(_prism([(-.3, .3, 0, .9, -.25, .25)]), "bin")],
     "bench": [(_prism([(-.9, .9, .4, .5, -.25, .2), (-.9, .9, .5, .95, .15, .25), (-.85, -.75, 0, .4, -.2, .2), (.75, .85, 0, .4, -.2, .2)]), "wood")],
@@ -1784,10 +1817,57 @@ def _promenade(rings, P, gy=None, roads=()):
     return out
 
 
+def _paint_stripes(sid, at, yaw_of, s0, s1, j0, j1, w, sw):
+    """1.36 viewport paint: the stripes of one street stretch as flat boxes (id, 'stripe', position, yaw, (along, thick, across)), the rules the
+    road material paints with (_road_material): lane dashes, a dashed centre line on streets 8 m+ or a solid double one from 12 m, edge lines
+    on 8 m+, stop lines before a junction (6 m+), zebra crossings in the crossing street's sidewalk band. Houdini's viewport cannot draw the
+    MaterialX paint, so these show it there (proxy purpose); lane arrows are left to the render."""
+    half, out = w / 2, []
+    a, b = s0 + 1.8, s1 - 1.8
+
+    def put(tag, s, off, along, across, y=.07):
+        q, tg = at(s, off, y)
+        out.append(("%s_%s" % (sid, tag), "stripe", q, yaw_of(tg), (along, .02, across)))
+
+    def run(tag, off, step, on, width):  # dashes `on` m long every `step` m between the stop lines (solid: on == step)
+        s, k = a, 0
+        while s < b - .5:
+            ln = min(on, b - s)
+            put("%s_%d" % (tag, k), s + ln / 2, off, ln, width)
+            s, k = s + step, k + 1
+    if b - a > 1.0:
+        if w >= 12:
+            for sd in (1, -1):
+                run("c%d" % (sd > 0), sd * .16, 8.0, 8.0, .12)
+        elif w >= 8:
+            run("c0", 0.0, 9.0, 3.0, .15)
+        lanes = max(1, int(half / 3.25 + .02))
+        lw = half / lanes
+        for rk in range(1, lanes):
+            for sd in (1, -1):
+                run("d%d_%d" % (sd > 0, rk), sd * rk * lw, 6.0, 2.0, .15)
+        if w >= 8:
+            for sd in (1, -1):
+                run("e%d" % (sd > 0), sd * (half - .35), 8.0, 8.0, .15)
+    if w >= 6:
+        for end, s, sd in ((j1, s1 - 1.2, 1), (j0, s0 + 1.2, -1)):  # the lanes that run toward the junction, on the right of travel
+            if end:
+                put("stop%d" % (sd > 0), s, sd * (half - .3) / 2, .4, half - .3)
+    if sw > 0:
+        for end, s, tag in ((j1, s1 + sw / 2, "x1"), (j0, s0 - sw / 2, "x0")):
+            if end:
+                off = -half + .75
+                k = 0
+                while off < half - .5:
+                    put("%s_%d" % (tag, k), s, off, sw * .8, .5)
+                    off, k = off + 1.0, k + 1
+    return out
+
+
 def _street_scatter(spans, P, zone_at, choice, gy=None):
     """Street-level layers from street spans: sidewalks, markings, lights, furniture, trees, vehicles, people.
     Everything is placed relative to the span (curb offsets, junction clearances) and the area type on each side."""
-    out = {k: [] for k in ("sidewalks", "lights", "furniture", "trees", "vehicles", "people",
+    out = {k: [] for k in ("sidewalks", "paint", "lights", "furniture", "trees", "vehicles", "people",
                            "roaddetail", "utilities", "signals", "cables", "weathering", "micro")}
     age = P["weather_amount"] * REGIONS[P["region"]].get("age", 1.0)
     overhead = "overhead" in REGIONS[P["region"]].get("extras", ())
@@ -1829,6 +1909,8 @@ def _street_scatter(spans, P, zone_at, choice, gy=None):
                 for side in (1, -1):
                     steps = max(1, int(L / 5))
                     out["sidewalks"].append((sid, [at(s0 + L * k / steps, side * (w / 2 + sw / 2), .2)[0] for k in range(steps + 1)]))
+            if P["view_paint"]:  # 1.36: the stripes the viewport draws instead of the MaterialX paint
+                out["paint"] += _paint_stripes(sid, at, yaw_of, s0, s1, j0, j1, w, sw)
         lights = []  # 1.35: the lane lines, crosswalks and stop lines are the road material's (_street_primvars), not geometry
         if P["lay_lights"]:
             for side in (1, -1):
@@ -2437,7 +2519,7 @@ LOOK_ONLY = {"look", "look_on", "sign_intensity", "road_wear", "atmo_sky", "atmo
 OPTIMIZE_ONLY = {"cam_on", "cam_prim", "cam_frame", "cam_frustum", "cam_margin", "cam_behind", "cam_behind_keep", "cam_distcull",
                  "cam_maxdist", "cam_density", "cam_dnear", "cam_dfar", "cam_dmin", "cam_seed", "lod_on", "lod_by", "lod_d1", "lod_d2",
                  "lod_d3", "lod_s1", "lod_s2", "lod_s3", "lodg_on", "lodg_1", "lodg_2", "lodg_proxy", "lodg_3", "lodg_min", "lod_dir", "lod_primvar",
-                 "display", "cam_info", "view_proxy", "view_pct", "merge_on", "optimize_later"}
+                 "display", "cam_info", "view_proxy", "view_pct", "merge_on", "aov_ids", "aov_light", "optimize_later"}
 # 1.28: the Atmosphere tab (every atmo_* parameter but the sky, plus the 1.6 fog, now Global Atmosphere): read by the
 # atmosphere node after optimize, never by generate, and not part of the tile key
 ATMO_FOG = {"atmo_fog", "fog_visibility", "fog_height", "fog_color"}
@@ -2593,7 +2675,9 @@ def atmo_apply_preset(node):
 
 
 # 1.14: brush settings of the Interactive Mode viewer state; no node reads them, so changing a brush never cooks
-UI_ONLY = {"var_group", "ia_mode", "ia_zone", "dp_zone", "dp_pick", "ia_radius", "ia_strength", "ia_info", "ia_road_class", "ia_snap", "ia_stamp_src", "ia_stamp_fam",
+UI_ONLY = {"var_group", "ia_mode", "ia_zone", "dp_zone", "dp_pick", "ia_radius", "ia_strength", "ia_info", "ia_road_class", "ia_snap", "ia_road_type", "ia_road_mode", "ia_grid_snap", "ia_road_h", "ia_ikind",
+           "ia_shore_side", "ia_shore_island", "ia_shore_beach",  # 1.36
+           "ia_stamp_src", "ia_stamp_fam",
            "ia_stamp_w", "ia_stamp_d", "ia_stamp_h", "ia_stamp_file", "ia_stamp_pick", "ia_stamp_size", "ia_stamp_rot",
            "ia_stamp_align", "ia_stamp_overlap", "ia_style",
            "ia_ov_h_on", "ia_ov_h", "ia_ov_fam", "ia_ov_style", "rules_preset", "rules_file", "rules_loaded",  # 1.18
@@ -3059,6 +3143,23 @@ def fill_cells(site):
     return sorted(out)
 
 
+def boundary_ground(site, step=25.0):
+    """1.36: the ground of the Blueprint boundary as rectangles (x0, z0, x1, z1) of `step` m: the square under every listed cell
+    and area whose centre is inside it (site_inside: not in a lake or park) and not in a cut. A boundary drawn on a converted
+    city has no street blocks of its own, so this is its ground."""
+    c = float(site.get("cell", FILL_CELL))
+    k = max(1, round(c / step))
+    out = []
+    for i, j in fill_cells(site):
+        ii, jj = np.meshgrid(np.arange(k), np.arange(k), indexing="ij")
+        x0, z0 = (i * k + ii.ravel()) * c / k, (j * k + jj.ravel()) * c / k
+        ok = site_inside(site, x0 + c / k / 2, z0 + c / k / 2)
+        for r in site.get("cuts") or ():
+            ok &= ~_inside(r["pts"], x0 + c / k / 2, z0 + c / k / 2)
+        out += [(float(a), float(b), float(a) + c / k, float(b) + c / k) for a, b in zip(x0[ok], z0[ok])]
+    return out
+
+
 def fill_lots(site, P):
     """1.21 Blueprint Fill: lots packed per grid cell like a mosaic (sizes fill_min..fill_max, fill_gap between them),
     fill_density buildings per hectare kept, each lot inside the boundary. Every cell has its own random stream and
@@ -3521,6 +3622,29 @@ def _boxes_on_seg(B, a, b, clear):
     return hit
 
 
+RAIL_CLEAR = 3.0  # 1.37: metres of free ground beside a railway bed (and the sidewalk width) where no building stands
+
+
+def off_rails(lots, lines, side):
+    """1.37: the lots of `lots` that stand clear of every ground railway of `lines` (half its bed width + RAIL_CLEAR + `side` each way).
+    A railway is no street: nothing faces it, it closes no block; it only keeps the buildings away, whichever way the lots were made."""
+    rails = [g for g in lines if g["kind"] == "rail" and not g["elevated"]]
+    if not rails or not lots:
+        return lots
+    B = np.array([l["box"] for l in lots], np.float64).reshape(len(lots), 4, 2)
+    lo, hi = B.min(1), B.max(1)
+    keep = np.ones(len(lots), bool)
+    for g in rails:
+        clear = g["width"] / 2 + RAIL_CLEAR + side
+        for a, b in zip(g["pts"], g["pts"][1:]):
+            near = ((lo[:, 0] < max(a[0], b[0]) + clear) & (hi[:, 0] > min(a[0], b[0]) - clear)
+                    & (lo[:, 1] < max(a[2], b[2]) + clear) & (hi[:, 1] > min(a[2], b[2]) - clear))
+            idx = np.flatnonzero(near & keep)
+            if len(idx):
+                keep[idx[_boxes_on_seg(B[idx], (a[0], a[2]), (b[0], b[2]), clear)]] = False
+    return [l for l, k in zip(lots, keep) if k]
+
+
 def relay_lots(flots, lines, site, P, fronts=()):
     """1.22 Blueprint Roads: the Fill lots `flots` re-laid along the ground roads of `lines` (build()'s road dicts).
     Mosaic lots on a road (its width / 2 + sidewalk) go. Blocks are the boundary minus every ground road; a block whose
@@ -3714,6 +3838,9 @@ def authored_load(text):
     out["dress"] = {}
     for k, v in dict(a.get("dress", {})).items():  # 1.23 11 Dress
         authored_dress(out, k, v)
+    out["removed"] = {}
+    for k, v in dict(a.get("removed", {})).items():  # 1.36 Demolish: street assets removed one by one
+        authored_remove_assets(out, [(k, p[0], p[1]) for p in v], True)
     out["lookdev"] = {}
     for k, v in dict(a.get("lookdev", {})).items():  # 1.24 Lookdev
         if not isinstance(v, dict) or set(v) - set(LOOKDEV_KEYS):
@@ -3738,6 +3865,8 @@ def authored_load(text):
     for r in out["roads"]:
         if r.get("cls") not in ROAD_WIDTHS or len(r.get("pts", ())) < 2 or not r.get("id"):
             raise ValueError("Authored City Data: road %r needs an id, a class (%s) and two points" % (r.get("id"), ", ".join(ROAD_CLASSES)))
+        if "ys" in r:  # 1.36
+            r["ys"] = _road_ys(r["ys"], len(r["pts"]))
     for d in out["districts"]:
         if len(d.get("pts", ())) < 3 or not d.get("id"):
             raise ValueError("Authored City Data: district %r needs an id, a zone and three points" % d.get("id"))
@@ -3768,12 +3897,12 @@ def authored_dump(a):
              demolished=sorted(set(a["demolished"])), roads_removed=sorted(set(a["roads_removed"])),
              site={k: v for k, v in a.get("site", {}).items() if v and not (k == "cell" and v == FILL_CELL)},
              road_edits=a.get("road_edits", {}))
-    for k in ("site", "road_edits", "palettes", "dress", "lookdev", "edit"):
+    for k in ("site", "road_edits", "palettes", "dress", "lookdev", "edit", "removed"):
         if not a.get(k):
             a.pop(k, None)
     if not any(a.get(k) for k in ("zones", "height", "demolished", "locked", "roads", "roads_removed", "density", "districts",
                                   "reseed", "stamps", "styles", "overrides", "ground", "site", "road_edits", "palettes",
-                                  "dress", "lookdev", "edit")):
+                                  "dress", "lookdev", "edit", "removed")):
         return ""
     return json.dumps(a, sort_keys=True, separators=(",", ":"))
 
@@ -4155,6 +4284,73 @@ def terrain_with(base, cells, cell=AUTHORED_CELL):
 
 
 DRESS_LAYERS = ("lights", "furniture", "trees", "vehicles", "people", "promenade")  # 1.23 11 Dress: the paintable layers
+NOT_ASSETS = ("sidewalks", "cables", "paint")  # 1.36: street layers made of lines or paint: not one asset each
+REMOVE_TOL = .3  # m: a removed asset is the item of its layer standing this close to the recorded point
+ASSET_REACH = {"lights": (3.0, 1.2), "trees": (3.0, 2.2), "vehicles": (.8, 2.2), "people": (.9, .7), "furniture": (.5, 1.0)}  # (height of the pick point, pick radius)
+
+
+def authored_remove_assets(a, items, on=True):
+    """1.36 Demolish: take street assets out of the city one by one, or (on False) bring them back. `items`: [(layer, x, z)]
+    of the street dressing item (a light, a tree, a car, a person, furniture, a prop) at that point; it is the item of the
+    layer standing there, so the record survives a changed street cache. Returns a."""
+    rm = a.setdefault("removed", {})
+    for layer, x, z in items:
+        if not isinstance(layer, str) or not layer or layer in NOT_ASSETS:
+            raise ValueError("Cannot demolish a %r: use a street dressing layer (lights, trees, furniture, vehicles, people, props ...)" % (layer,))
+        pts = [p for p in rm.get(layer, ()) if abs(p[0] - float(x)) >= REMOVE_TOL or abs(p[1] - float(z)) >= REMOVE_TOL]
+        if on:
+            pts.append([round(float(x), 2), round(float(z), 2)])
+        if pts:
+            rm[layer] = sorted([list(p) for p in pts])
+        else:
+            rm.pop(layer, None)
+    return a
+
+
+def _asset_arrays():
+    """{layer: (ids, positions (n, 3))} of the street items of the last build, before anything was removed or thinned."""
+    street = _LOT_CACHE.get("street") or {}
+    key = id(street)
+    if _ASSET_CACHE.get("key") != key:
+        out = {}
+        for layer, items in street.items():
+            if layer not in NOT_ASSETS and items and len(items[0]) > 2 and not isinstance(items[0][1], (list, tuple)):
+                out[layer] = ([it[0] for it in items], np.array([it[2] for it in items], np.float64))
+        _ASSET_CACHE.update(key=key, arrays=out, ref=street)
+    return _ASSET_CACHE["arrays"]
+
+
+_ASSET_CACHE = {}
+
+
+def pick_asset(origin, direction, reach=1500.0):
+    """1.36 Demolish: the street asset a viewport ray hits first: (layer, id, x, z, t) with t the distance along the ray, or None. An
+    item is hit when the ray passes within its radius (ASSET_REACH, 1.2 m for a layer not listed) of the point mid-height above its base."""
+    o, d = np.asarray(origin, np.float64), np.asarray(direction, np.float64)
+    d = d / (np.linalg.norm(d) or 1.0)
+    best = None
+    for layer, (ids, P) in _asset_arrays().items():
+        h, r = ASSET_REACH.get(layer, (.5, 1.2))
+        V = P + [0.0, h, 0.0] - o
+        t = V @ d
+        dist = np.linalg.norm(V - t[:, None] * d, axis=1)
+        ok = np.flatnonzero((t > 0) & (t < reach) & (dist < r))
+        if len(ok):
+            k = ok[int(np.argmin(t[ok]))]
+            if best is None or t[k] < best[4]:
+                best = (layer, ids[k], float(P[k][0]), float(P[k][2]), float(t[k]))
+    return best
+
+
+def asset_near(x, z, radius=3.0):
+    """1.36 Demolish (Blueprint): the street asset nearest the plan point (x, z) within `radius` m: (layer, id, x, z), or None."""
+    best = None
+    for layer, (ids, P) in _asset_arrays().items():
+        dist = np.hypot(P[:, 0] - x, P[:, 2] - z)
+        k = int(np.argmin(dist)) if len(dist) else None
+        if k is not None and dist[k] <= radius and (best is None or dist[k] < best[4]):
+            best = (layer, ids[k], float(P[k][0]), float(P[k][2]), float(dist[k]))
+    return best and best[:4]
 
 
 def authored_dress(a, layer, cells):
@@ -4443,19 +4639,97 @@ def authored_forget(a, ids):
     return a
 
 
-def authored_add_road(a, pts, cls, w=None, level=0.0, name="", kind=""):
+def authored_add_road(a, pts, cls, w=None, level=0.0, name="", kind="", ys=None):
     """Road Draw (1.15): a new road through the plan points [(x, z), ...] of class `cls`. Returns its id (ar_001, ...;
     a deleted road's id is never given again while later roads exist). 1.21 Blueprint: optional width `w` (metres,
     instead of the class width), deck `level` (decks above ground, x Level Height, as plan roads), street `name` and
-    `kind` (ROAD_KINDS)."""
+    `kind` (ROAD_KINDS). 1.36: `ys`, the height in metres above the ground of each point (a bridge, a ramp)."""
     if cls not in ROAD_WIDTHS:
         raise ValueError("Unknown road class %r" % cls)
     pts = _road_pts(pts)
     extra = _road_props({k: v for k, v in (("w", w), ("level", level), ("name", name), ("kind", kind)) if v}, "the new road")
+    if ys:
+        extra["ys"] = _road_ys(ys, len(pts))
     n = max([int(r["id"][3:]) for r in a["roads"] if r["id"][3:].isdigit()] + [0]) + 1
     rid = "ar_%03d" % n
     a["roads"].append(dict(id=rid, cls=cls, pts=pts, **extra))
     return rid
+
+
+def _road_ys(ys, n):
+    ys = [round(float(y), 2) for y in ys]
+    if len(ys) != n or min(ys) < 0 or max(ys) > 60:
+        raise ValueError("A road's heights are one per point, 0 to 60 m")
+    return ys
+
+
+GRADE = .06  # 1.36: how steeply a bridge or a ramp climbs
+BRIDGE_H = 9.0  # m: default deck height of a bridge or an interchange's upper highway
+INTERCHANGES = ("cloverleaf", "stack")
+
+
+def _resample(pts, step=10.0):
+    """The polyline [(x, z), ...] with a point at least every `step` metres (its corners kept)."""
+    out = [(float(pts[0][0]), float(pts[0][1]))]
+    for (ax, az), (bx, bz) in zip(pts, pts[1:]):
+        n = max(1, int(math.ceil(math.hypot(bx - ax, bz - az) / step)))
+        out += [(ax + (bx - ax) * k / n, az + (bz - az) * k / n) for k in range(1, n + 1)]
+    return out
+
+
+def ramp_profile(pts, peak=BRIDGE_H, grade=GRADE):
+    """1.36: (points, heights) of a bridge along the polyline `pts` [(x, z), ...]: the line resampled every 10 m or less, the height rising from
+    0 at each end at `grade` up to `peak` (lower on a short bridge, where the two slopes meet)."""
+    q = _resample(pts)
+    s = [0.0]
+    for a, b in zip(q, q[1:]):
+        s.append(s[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
+    return [(round(x, 2), round(z, 2)) for x, z in q], [round(min(peak, grade * d, grade * (s[-1] - d)), 2) for d in s]
+
+
+def authored_bridge_add(a, pts, h=BRIDGE_H, w=14.0, cls="primary"):
+    """1.36 Bridges: a road kind bridge along `pts` that climbs at 6 % from both ends to a deck `h` m above the ground (pillars under it). Returns its id."""
+    if not 3.0 <= float(h) <= 40.0:
+        raise ValueError("A bridge's height is 3 to 40 m, not %g" % float(h))
+    q, ys = ramp_profile(_road_pts(pts), float(h))
+    return authored_add_road(a, q, cls, w=float(w), kind="bridge", ys=ys)
+
+
+def interchange_roads(kind="cloverleaf", h=BRIDGE_H, reach=300.0):
+    """1.36 Interchanges: the roads [{pts, ys, w, cls, kind}] (local metres, centre at the origin, the upper highway along x) of a multi-level
+    interchange of `kind` (INTERCHANGES): an upper highway `h` m up on ramps from both ends, the lower one on the ground along z, and a
+    ramp in each quadrant down from the upper to the lower (loops for a cloverleaf, short diagonals for a stack)."""
+    if kind not in INTERCHANGES:
+        raise ValueError("An interchange is %s, not %r" % (" or ".join(INTERCHANGES), kind))
+    if not 4.0 <= float(h) <= 12.0:
+        raise ValueError("An interchange's upper highway is 4 to 12 m up, not %g" % float(h))
+    h = float(h)
+    up, uy = ramp_profile([(-reach, 0.0), (reach, 0.0)], h)
+    out = [dict(pts=up, ys=uy, w=30.0, cls="primary", kind="highway"),
+           dict(pts=_resample([(0.0, -reach), (0.0, reach)]), ys=None, w=30.0, cls="primary", kind="highway")]
+    x0 = 100.0
+    top = min(h, GRADE * (reach - x0))
+    k = 130.0 if kind == "cloverleaf" else 50.0
+    for sx in (1, -1):
+        for sz in (1, -1):
+            # leaves the upper highway outward (out handle), joins the lower one coming in from beyond (in handle)
+            q = bezier_flatten([(sx * x0, 0.0, 0.0, 0.0, sx * k, 0.0), (0.0, sz * x0, 0.0, sz * k, 0.0, 0.0)])
+            s = [0.0]
+            for a, b in zip(q, q[1:]):
+                s.append(s[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
+            out.append(dict(pts=[(round(x, 2), round(z, 2)) for x, z in q], w=9.0, cls="secondary", kind="",
+                            ys=[round(top * (1 - d / s[-1]), 2) for d in s]))
+    return out
+
+
+def authored_interchange_add(a, x, z, yaw=0.0, kind="cloverleaf", h=BRIDGE_H):
+    """1.36 Interchanges: add a multi-level interchange of `kind` centred on (x, z), the upper highway along `yaw` radians (0 = east). Returns its 6 road ids."""
+    ids = []
+    cs, sn = math.cos(float(yaw)), math.sin(float(yaw))
+    for r in interchange_roads(kind, h):
+        pts = [(float(x) + p[0] * cs - p[1] * sn, float(z) + p[0] * sn + p[1] * cs) for p in r["pts"]]
+        ids.append(authored_add_road(a, pts, r["cls"], w=r["w"], kind=r["kind"], ys=r["ys"]))
+    return ids
 
 
 def _road_pts(pts):
@@ -4514,6 +4788,7 @@ def authored_edit_road(a, rid, **changes):
             merge(r)
             if pts is not None:
                 r["pts"] = pts
+                r.pop("ys", None)  # 1.36: heights belong to the old points
             return "authored"
     if rid.startswith("ar_"):
         raise ValueError("Road %s no longer exists" % rid)
@@ -4616,7 +4891,9 @@ def _site_fill(site):
                 "shapes": [{"id": str(r["id"]), "pts": [[round(float(x), 3), round(float(z), 3)] for x, z in r["pts"]]}
                            for r in site.get("shapes", ())],
                 "lakes": [dict({"id": str(r["id"]), "pts": polygon_check(r["pts"]), "band": _lake_band(r.get("band", LAKE_BAND))},
-                               **({"kind": r["kind"]} if r.get("kind") in ("river", "sea") else {}))  # 1.32
+                               **({"kind": r["kind"]} if r.get("kind") in ("river", "sea") else {}),  # 1.32
+                               **({"beach": [[round(float(x), 2), round(float(z), 2)] for x, z in r["beach"]],
+                                   "closed": bool(r.get("closed"))} if r.get("beach") else {}))  # 1.36 shores
                           for r in site.get("lakes", ())],
                 "parks": [{"id": str(r["id"]), "pts": polygon_check(r["pts"]), "edge": _park_edge(r.get("edge", "street"))}
                           for r in site.get("parks", ())],
@@ -4902,15 +5179,20 @@ def river_ring(pts, width=RIVER_WIDTH):
     return polygon_check(rings[0])
 
 
+def _coast(pts):
+    """The coast line [(x, z), ...] of the polyline `pts`, thinned to 8 m and smoothed. ValueError for fewer than two different points."""
+    q = _thin(pts, 8.0)
+    if len(q) < 2:
+        raise ValueError("A coast needs two different points")
+    return _smooth_line(q, 2)
+
+
 def sea_ring(pts, water="right"):
     """1.32 Blueprint Sea: the water ring of a sea on the `water` side (right or left, looking along the line) of the coast
     line `pts`: the coast smoothed, then straight out SEA_REACH m past both ends and SEA_REACH m away from the shore."""
     if water not in ("right", "left"):
         raise ValueError("A sea lies on the right or the left of its coast, not %r" % water)
-    q = _thin(pts, 8.0)
-    if len(q) < 2:
-        raise ValueError("A coast needs two different points")
-    q = _smooth_line(q, 2)
+    q = _coast(pts)
     u0, un = _unit(q[1], q[0]), _unit(q[-2], q[-1])
     a = (q[0][0] + u0[0] * SEA_REACH, q[0][1] + u0[1] * SEA_REACH)
     b = (q[-1][0] + un[0] * SEA_REACH, q[-1][1] + un[1] * SEA_REACH)
@@ -4935,6 +5217,60 @@ def authored_sea_add(a, pts, water="right", band=0.0):
     site = _site(a)
     lid = _next_id(site["lakes"], "lk_")
     site["lakes"].append({"id": lid, "pts": sea_ring(pts, water), "band": _lake_band(band), "kind": "sea"})
+    return lid
+
+
+BEACH_WIDTH = 30.0  # m: 1.36 the sand of a shore, on the land side of the coast
+
+
+def _crosses_ring(p, q, ring):
+    """True when the segment p-q properly crosses an edge of the closed `ring`."""
+    for a, b in zip(ring, ring[1:] + ring[:1]):
+        d1 = (q[0] - p[0]) * (a[1] - p[1]) - (q[1] - p[1]) * (a[0] - p[0])
+        d2 = (q[0] - p[0]) * (b[1] - p[1]) - (q[1] - p[1]) * (b[0] - p[0])
+        d3 = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+        d4 = (b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0])
+        if d1 * d2 < 0 and d3 * d4 < 0:
+            return True
+    return False
+
+
+def island_water(coast):
+    """1.36: the water ring of a sea all round the closed `coast` ring: a 2 x SEA_REACH square round it with the island cut out,
+    joined by a 0.5 m wide slit from the square's corner to the nearest coast point a straight line reaches (one simple polygon)."""
+    R = SEA_REACH
+    cx = sum(p[0] for p in coast) / len(coast)
+    cz = sum(p[1] for p in coast) / len(coast)
+    outer = [(cx - R, cz - R), (cx + R, cz - R), (cx + R, cz + R), (cx - R, cz + R)]
+    a0 = outer[0]
+    k = next((i for i in sorted(range(len(coast)), key=lambda i: math.hypot(coast[i][0] - a0[0], coast[i][1] - a0[1]))
+              if not _crosses_ring(a0, coast[i], [tuple(p) for p in coast])), None)
+    if k is None:
+        raise ValueError("The shore is too twisted: no straight line reaches it from outside")
+    area = lambda r: sum(r[i - 1][0] * r[i][1] - r[i][0] * r[i - 1][1] for i in range(len(r)))
+    inner = [tuple(p) for p in coast]
+    if area(inner) * area(outer) > 0:  # the island runs the opposite way round to the square
+        inner.reverse()
+        k = len(inner) - 1 - k
+    inner = inner[k:] + inner[:k]  # starts at the slit
+    s = (.5, 0.0)
+    ring = [(outer[0][0] + s[0], outer[0][1])] + outer[1:] + [outer[0]] + inner + [(inner[0][0] + s[0], inner[0][1])]
+    return polygon_check(ring)
+
+
+def authored_shore_add(a, pts, water="right", beach=BEACH_WIDTH, closed=False):
+    """1.36 Blueprint / viewport Shores: add a hand-drawn coast: the sea on the `water` side (right or left, looking along the
+    line) of the open line `pts`, or, with `closed`, all round the island the ring `pts` makes; a sand beach `beach` m wide
+    on the land side. One lake record of kind sea: `beach` is the coast line, `closed` its flag. Returns its id lk_###."""
+    site = _site(a)
+    lid = _next_id(site["lakes"], "lk_")
+    if closed:
+        coast = _simple_ring(smooth_ring(pts), "shore")
+        ring, line = island_water(coast), [list(p) for p in coast]
+    else:
+        line = _coast(pts)
+        ring, line = sea_ring(pts, water), [[round(x, 2), round(z, 2)] for x, z in line]
+    site["lakes"].append({"id": lid, "pts": ring, "band": _lake_band(beach), "kind": "sea", "beach": line, "closed": bool(closed)})
     return lid
 
 
@@ -5139,16 +5475,18 @@ def authored_summary(a):
 # ---------------------------------------------------------------- Blueprint (1.21): workflow state and proposals
 BLUEPRINT_STEPS = ("boundary", "fill", "districts", "roads", "open", "cameras",  # the window's steps, in order (roads to cameras: 1.22)
                    "dress", "lookdev",  # 1.23 Build, 1.24 Lookdev
-                   "publish")  # 1.25
+                   "publish",  # 1.25
+                   "demolish")  # 1.36: click anything to take it out
 # 1.27: steps retired (their jobs: the Interactive tools, the Asset Library, Deploy); a scene saved on one opens the next
 RETIRED_STEPS = {"edit": "cameras", "assets": "dress", "palettes": "dress", "populate": "dress"}
 BLUEPRINT_ROADS = {"highway": dict(cls="primary", w=30.0, kind="highway"),  # 1.22 4 Roads: what each road type commits
-                   "road": dict(cls="residential", w=12.0, kind="")}
+                   "road": dict(cls="residential", w=12.0, kind=""),
+                   "rail": dict(cls="secondary", w=4.4, kind="rail")}  # 1.37: a ballast bed 4.4 m wide
 PROGRESS = ("planned", "massing", "populated", "art_directed", "dressed", "lookdev", "final")
 PROPOSAL_KINDS = ("road", "district", "site", "site_add", "road_edit", "remove_road", "cells", "cell_size", "area_add",
                   "area_remove", "shape_add", "shape_remove", "zone_cells", "lake_add", "park_add", "open_remove",
                   "override", "mark", "forget", "camera_remove", "palette", "dress", "lookdev",
-                  "river_add", "sea_add", "cut_add", "cut_remove")  # 1.32; 1.34 cuts
+                  "river_add", "sea_add", "cut_add", "cut_remove", "shore_add", "bridge_add", "interchange_add", "remove_assets")  # 1.32; 1.34 cuts; 1.36 shores, bridges, Demolish
 _BP_DEFAULT = dict(rev=0, stage="boundary", live=True, proposals=[], progress={}, review=[])  # review: 1.25
 
 
@@ -5221,7 +5559,8 @@ def _apply_proposal(a, kind, data):
           "open_remove": authored_open_remove, "override": authored_override, "mark": authored_mark,
           "forget": authored_forget, "camera_remove": authored_camera_remove, "palette": authored_palette,
           "dress": authored_dress, "lookdev": _lookdev_edit,
-          "river_add": authored_river_add, "sea_add": authored_sea_add,
+          "river_add": authored_river_add, "sea_add": authored_sea_add, "shore_add": authored_shore_add,
+          "bridge_add": authored_bridge_add, "interchange_add": authored_interchange_add, "remove_assets": authored_remove_assets,
           "cut_add": authored_cut_add, "cut_remove": authored_cut_remove}.get(kind)
     if kind in ("override", "mark", "forget"):
         _ids(data.get("ids"))
@@ -5457,6 +5796,14 @@ def blueprint_layers(ix, a, b, sel=None):
             props.append((p["id"], "lake_add", river_ring(d["pts"], d.get("width", RIVER_WIDTH))))
         elif p["kind"] == "sea_add":
             props.append((p["id"], "lake_add", sea_ring(d["pts"], d.get("water", "right"))))
+        elif p["kind"] == "bridge_add":  # 1.36: the bridge's line
+            props.append((p["id"], "road", [list(q) for q in _road_pts(d["pts"])]))
+        elif p["kind"] == "interchange_add":  # 1.36: its roads, turned and moved to the click
+            cs_, sn_ = math.cos(float(d.get("yaw", 0.0))), math.sin(float(d.get("yaw", 0.0)))
+            props += [(p["id"], "road", [[d["x"] + q[0] * cs_ - q[1] * sn_, d["z"] + q[0] * sn_ + q[1] * cs_] for q in r_["pts"]])
+                      for r_ in interchange_roads(d.get("kind", "cloverleaf"), d.get("h", BRIDGE_H))]
+        elif p["kind"] == "shore_add":  # 1.36: the beach's coast line (an island's ring when closed)
+            props.append((p["id"], "lake_add" if d.get("closed") else "shore", smooth_ring(d["pts"]) if d.get("closed") else _coast(d["pts"])))
         elif p["kind"] not in ("site", "site_add"):  # cell_size, area_remove, shape_remove: nothing to draw
             continue
         elif d["key"] == "cameras" and p["kind"] == "site_add":  # 1.22 7 Cameras: where it stands and looks
@@ -5475,7 +5822,8 @@ def blueprint_layers(ix, a, b, sel=None):
              shapes=[(r["id"], r["pts"]) for r in site.get("shapes", ())], grid=cs,
              cuts=[(r["id"], r["pts"], bool(r.get("streets"))) for r in site.get("cuts", ())],  # 1.34: taken out of the city
              gwater=[[[round(x, 1), round(z, 1)] for x, z in r] for r in (ix.get("water") or ())],  # 1.32: the water of a map
-             lakes=[(r["id"], r["pts"], r["band"]) for r in site.get("lakes", ())],  # 1.22 Lakes & Parks
+             lakes=[(r["id"], r["pts"], 0.0 if r.get("beach") else r["band"]) for r in site.get("lakes", ())],  # 1.22 Lakes & Parks
+             beaches=[(r["id"], r["beach"], bool(r.get("closed")), r["band"]) for r in site.get("lakes", ()) if r.get("beach")],  # 1.36
              parks=[(r["id"], r["pts"], r["edge"]) for r in site.get("parks", ())],
              marks=[(i, qmap[i], "locked" if i in a.get("locked", {}) else "override")  # 1.22: hand-edited buildings
                     for i in sorted(set(a.get("locked", {})) | set(a.get("overrides", {}))) if i in qmap],
@@ -5516,11 +5864,147 @@ def lot_cells(ix, ids, cell=AUTHORED_CELL):
     return sorted(out)
 
 
-STREET_PATHS = (("lights", "/Dressing/StreetLights"), ("furniture", "/Dressing/Furniture"),
+STREET_PATHS = (("paint", "/Transport/Paint"), ("lights", "/Dressing/StreetLights"), ("furniture", "/Dressing/Furniture"),
                 ("trees", "/Dressing/StreetTrees"), ("vehicles", "/Dressing/Vehicles"), ("people", "/Dressing/People"),
                 ("roaddetail", "/Transport/Details"), ("utilities", "/Dressing/Utilities"), ("signals", "/Dressing/Signals"),
                 ("weathering", "/Transport/Weathering"), ("micro", "/Dressing/Micro"),
                 ("promenade", "/Dressing/Promenade"))  # the street layers under a tile, by the layer names of the street cache
+
+
+# 1.37 ID AOVs: every instance carries four integer primvars (vertex interpolation, one value per instance) that Karma writes as
+# AOVs: mp_building (1 + the lot's row in the Blueprint index, 0 = not a building), mp_district (1 + index in ZONES),
+# mp_category (1 + index in AOV_CATEGORIES: the Asset Library's categories), mp_type (1 + index in AOV_TYPES). 0 = none.
+AOV_VARS = ("building", "district", "category", "type")
+AOV_CATEGORIES = tuple(z.title() for z in ZONES) + ("Street Dressing", "Other")
+AOV_TYPES = ("tower", "office", "block", "house", "factory", "barn") + STREET_KINDS
+AOV_FAMILY_TYPE = {"setback": "office"}  # a lot's family is its type, but the Library calls a setback an office
+AOV_STREET = {"StreetLights": "light", "Furniture": "bench", "StreetTrees": "tree", "Vehicles": "car", "People": "person",
+              "Utilities": "props", "Signals": "light", "Micro": "props", "Promenade": "props", "Details": "props",
+              "Weathering": "props", "Trees": "tree", "Props": "props"}  # instancer name -> Street Dressing type
+
+
+def aov_codes(root, ids, name):
+    """1.37: (building, district, category, type) int arrays, one value per instance id of an instancer named `name` under
+    the city at `root`. A building (or a piece of one: <id>_w03, <id>_sign) takes its lot's district and family; a street
+    layer its Street Dressing type; anything else is category Other."""
+    ix = LOTS.get(root) or {}
+    rows, zone, fam = ix.get("row", {}), ix.get("zone", ()), ix.get("fam", ())
+    cat_street, cat_other = AOV_CATEGORIES.index("Street Dressing") + 1, len(AOV_CATEGORIES)
+    sty = AOV_STREET.get(name)
+    street = (cat_street, AOV_TYPES.index(sty) + 1) if sty in AOV_TYPES else None
+    memo, out = {}, np.zeros((4, len(ids)), np.int32)
+    for k, i in enumerate(ids):
+        c = memo.get(i)
+        if c is None:
+            b = str(i)
+            while b and b not in rows:
+                b = b.rpartition("_")[0]
+            if b:
+                r = rows[b]
+                z, f = zone[r] or "", fam[r]
+                st = z if z in ZONES else FAMILY_STYLE.get(f, "")
+                c = (r + 1, ZONES_ORDER.get(z, 0), AOV_CATEGORIES.index(st.title()) + 1 if st.title() in AOV_CATEGORIES else cat_other,
+                     AOV_TYPES.index(AOV_FAMILY_TYPE.get(f, f)) + 1 if AOV_FAMILY_TYPE.get(f, f) in AOV_TYPES else 0)
+            else:
+                c = (0, 0) + (street or (cat_other, 0))
+            memo[i] = c
+        out[:, k] = c
+    return out
+
+
+ZONES_ORDER = {z: k + 1 for k, z in enumerate(ZONES)}
+
+
+def aov_legend(root):
+    """1.37: what the ID AOV values mean: {"district": {name: n}, "category": {name: n}, "type": {name: n}, "building": {lot id: n}}."""
+    ix = LOTS.get(root) or {}
+    return dict(district=dict(ZONES_ORDER), category={c: k + 1 for k, c in enumerate(AOV_CATEGORIES)},
+                type={t: k + 1 for k, t in enumerate(AOV_TYPES)}, building={i: r + 1 for i, r in ix.get("row", {}).items()})
+
+
+# 1.37 lighting AOVs: (name, LPE) colour planes whose sum is the beauty, and data planes (name, USD data type, source type, source name)
+LIGHT_AOVS = (("diffuse_direct", "C<RD>[<L.>O]"), ("diffuse_indirect", "C<RD>[DS]+[<L.>O]"), ("specular_direct", "C<RS>[<L.>O]"),
+              ("specular_indirect", "C<RS>[DS]+[<L.>O]"), ("transmission", "C<TS>.*[<L.>O]"), ("emission", "CO"),
+              ("light_sun", "C.*<L.'sun'>"), ("light_sky", "C.*<L.'sky'>"))
+DATA_AOVS = (("albedo", "color3f", "lpe", "CDA"), ("depth", "float", "raw", "ray:hitPz"), ("N", "normal3f", "raw", "ray:hitN"),
+             ("P", "point3f", "raw", "ray:hitP"))
+
+
+def author_id_aovs(stage, root, with_ids=True, light=False):
+    """1.37: with `light`, the lighting AOVs (LIGHT_AOVS, DATA_AOVS) in the product too, and the sun and sky tagged for the light-group planes.
+    With `with_ids`: the four ID primvars on every active instancer under <root>/Tiles and <root>/Merged that has instance ids, and
+    <top>/Render/Ids: one RenderVar per primvar (a float AOV named mp_<name>, whole numbers, closest sample) in a product of its own. Returns the number
+    of instancers tagged. Run after the merge so the merged instancers carry them."""
+    n = 0
+    for sub in ("Tiles", "Merged") if with_ids else ():
+        top = stage.GetPrimAtPath(root + "/" + sub)
+        for prim in (Usd.PrimRange(top) if top else ()):
+            if prim.GetTypeName() != "PointInstancer" or not prim.IsActive() or not prim.HasAttribute("metropolaris:instanceIds"):
+                continue
+            ids = prim.GetAttribute("metropolaris:instanceIds").Get()
+            if not ids:
+                continue
+            codes = aov_codes(root, ids, prim.GetName())
+            pv = UsdGeom.PrimvarsAPI(prim)
+            for k, v in enumerate(AOV_VARS):
+                pv.CreatePrimvar("mp_" + v, Sdf.ValueTypeNames.IntArray, UsdGeom.Tokens.vertex).Set(Vt.IntArray.FromNumpy(codes[k]))
+            lots = (LOTS.get(root) or {}).get("ids", ())  # the same four, as names, for the Cryptomatte layers
+            lists = (lots, list(ZONES), AOV_CATEGORIES, AOV_TYPES)
+            for k, v in enumerate(AOV_VARS):
+                pv.CreatePrimvar("mp_%s_name" % v, Sdf.ValueTypeNames.StringArray, UsdGeom.Tokens.vertex).Set(
+                    Vt.StringArray([lists[k][c - 1] if c else "(none)" for c in codes[k].tolist()]))
+            n += 1
+    top = Sdf.Path(root).GetParentPath()
+    rs = UsdRender.Settings(stage.GetPrimAtPath(top.AppendPath("Render/Settings")))
+    if (n or light) and rs:
+        base = top.AppendPath("Render/Ids")
+        vars_ = [_render_var(stage, base.AppendChild("C"), "C", "C.*[LO]", True)]  # husk wants a colour plane in every product
+        if light:
+            for lname, tag in (("Sun", "sun"), ("Sky", "sky")):  # the light-group planes read these tags
+                lp = stage.GetPrimAtPath("%s/Lights/%s" % (top, lname))
+                if lp:
+                    lp.CreateAttribute("inputs:karma:light:lpetag", Sdf.ValueTypeNames.String).Set(tag)
+            for lname, lpe in LIGHT_AOVS:
+                vars_.append(_render_var(stage, base.AppendChild(lname), lname, lpe))
+            for dname, dtype, stype, sname in DATA_AOVS:
+                rv = UsdRender.Var.Define(stage, base.AppendChild(dname))
+                rv.CreateDataTypeAttr(dtype)
+                rv.CreateSourceTypeAttr(stype)
+                rv.CreateSourceNameAttr(sname)
+                for k in ("aov", "aov:husk"):
+                    rv.GetPrim().CreateAttribute("driver:parameters:%s:name" % k, Sdf.ValueTypeNames.String).Set(dname)
+                    rv.GetPrim().CreateAttribute("driver:parameters:%s:format" % k, Sdf.ValueTypeNames.Token).Set(
+                        "float" if dtype == "float" else "float3" if dtype == "point3f" else "half3" if dtype == "normal3f" else "color3h")
+                if stype == "raw":  # the closest sample, never blended
+                    rv.GetPrim().CreateAttribute("driver:parameters:aov:karma:filter", Sdf.ValueTypeNames.String).Set('["minmax",{"mode":"zmin"}]')
+                vars_.append(rv.GetPath())
+        for v in AOV_VARS if n else ():
+            rv = UsdRender.Var.Define(stage, base.AppendChild(v))
+            rv.CreateDataTypeAttr("float")  # an int dataType comes out scaled; whole numbers read back exactly as floats
+            rv.CreateSourceTypeAttr("primvar")
+            rv.CreateSourceNameAttr("mp_" + v)
+            for k in ("aov", "aov:husk"):
+                rv.GetPrim().CreateAttribute("driver:parameters:%s:name" % k, Sdf.ValueTypeNames.String).Set("mp_" + v)
+                rv.GetPrim().CreateAttribute("driver:parameters:%s:format" % k, Sdf.ValueTypeNames.Token).Set("float")
+            rv.GetPrim().CreateAttribute("driver:parameters:aov:karma:filter", Sdf.ValueTypeNames.String).Set('["minmax",{"mode":"zmin"}]')  # the closest sample: ids are never blended
+            vars_.append(rv.GetPath())
+        for v, rank in zip(AOV_VARS, (6, 2, 2, 2)) if n else ():  # Cryptomatte (Nuke, Fusion, COPs): a hashed name per id, a manifest in the EXR
+            rv = UsdRender.Var.Define(stage, base.AppendChild("crypto_" + v))
+            rv.CreateDataTypeAttr("color4f")
+            rv.CreateSourceTypeAttr("primvar")
+            rv.CreateSourceNameAttr("mp_%s_name" % v)
+            for k in ("aov", "aov:husk"):
+                rv.GetPrim().CreateAttribute("driver:parameters:%s:name" % k, Sdf.ValueTypeNames.String).Set("crypto_" + v)
+                rv.GetPrim().CreateAttribute("driver:parameters:%s:format" % k, Sdf.ValueTypeNames.Token).Set("color4f")
+            rv.GetPrim().CreateAttribute("driver:parameters:aov:karma:cryptomatte", Sdf.ValueTypeNames.Bool).Set(True)
+            rv.GetPrim().CreateAttribute("driver:parameters:aov:karma:cryptomatterank", Sdf.ValueTypeNames.Int).Set(rank)
+            vars_.append(rv.GetPath())
+        pd = UsdRender.Product.Define(stage, base.AppendChild("Product"))
+        pd.CreateProductNameAttr("render/city.$F4.exr")
+        pd.CreateOrderedVarsRel().SetTargets(vars_)
+        rel = rs.CreateProductsRel()
+        rel.SetTargets([t for t in rel.GetTargets() if t != pd.GetPath()] + [pd.GetPath()])
+    return n
 
 
 def locate(stage, root, path, instance=None, cell=10.0):
@@ -5784,13 +6268,15 @@ def publish_verify(root_file, source, city_root="/World/City", tiles=None):
         problems.append("%d prims under %s, the source has %d" % (n_pub, root, n_src))
     if bad:
         problems.append("%d material bindings point to prims that do not exist" % bad)
-    return problems, dict(prims=n_pub, types=dict(sorted(types.items(), key=lambda kv: -kv[1])[:12]), bindings=binds,
+    top = clean.GetPrimAtPath(root)  # 1.37: the viewport draws the proxies, Karma the render purpose
+    pur = collections.Counter(UsdGeom.Imageable(p).GetPurposeAttr().Get() for p in (Usd.PrimRange(top) if top else ()) if p.IsA(UsdGeom.Imageable))
+    return problems, dict(purposes={k: pur[k] for k in ("proxy", "render", "guide")}, prims=n_pub, types=dict(sorted(types.items(), key=lambda kv: -kv[1])[:12]), bindings=binds,
                           layers=len(layers), assets=sorted(a.replace("\\", "/") for a in assets),
                           missing=sorted(unresolved))
 
 
 def publish_version(stage, base, name, b=None, scope="city", zone=None, camera=None, city_root="/World/City",
-                    tile_size=500.0, hda="", atmosphere=None):
+                    tile_size=500.0, hda="", atmosphere=None, localize=True):
     """1.25 Publish: write the city of `stage` to `base/<name>/v###/` (the next free version) with publish_stage,
     restricted to the scope's tiles (publish_tiles), write manifest.json and verify it in a clean stage
     (publish_verify). The manifest: name, version, rev, progress and review (Blueprint state `b`), hda, scope, zone,
@@ -5826,9 +6312,12 @@ def publish_version(stage, base, name, b=None, scope="city", zone=None, camera=N
     out = os.path.join(d, version)
     try:
         air = (atmosphere or {}) if scope == "shot" else None
-        root_file = publish_stage(stage, out, city_root, tiles=keep, atmosphere=air)
+        root_file = publish_stage(stage, out, city_root, tiles=keep, atmosphere=air, localize=localize)
         tdir = os.path.join(out, "tiles")
+        with open(os.path.join(out, "aov_legend.json"), "w", encoding="utf-8") as fh:  # 1.37: what the ID AOV values mean
+            json.dump(aov_legend(root), fh, indent=1)
         hashes = {f[:-5]: _sha1(os.path.join(tdir, f)) for f in sorted(os.listdir(tdir)) if f.endswith(".usda")}
+        adir = os.path.join(out, "assets")
         problems, facts = publish_verify(root_file, stage, city_root, keep)
         man = dict(name=name, version=version, rev=b["rev"], progress=dict(b["progress"]), review=list(b.get("review", [])),
                    hda=hda, scope=scope, zone=zone_, camera=cam_, root=os.path.basename(root_file),
@@ -5836,6 +6325,7 @@ def publish_version(stage, base, name, b=None, scope="city", zone=None, camera=N
                    removed=sorted(set(prev) - set(hashes)), previous=previous,
                    atmosphere={l: sorted("atmosphere/%s/%s" % (l, os.path.basename(f)) for f in fs) for l, fs in air.items()}
                    if air is not None else "not included (city / district scope)",
+                   localized=sum(len(fs) for _, _, fs in os.walk(adir)) if localize and os.path.isdir(adir) else 0,
                    ok=not problems, problems=problems, **facts)
         with open(os.path.join(out, "manifest.json"), "w", encoding="utf-8") as fh:
             json.dump(man, fh, indent=1, sort_keys=True)
@@ -5872,8 +6362,8 @@ def _site_feats(site):
 def _lot_index(root, lots, skip, lines=(), site=None, water=()):
     old = LOTS.get(root)
     allr = [(g["id"], [(q[0], q[2]) for q in g["pts"]], g["width"], str(g.get("src", "")).startswith("authored:"),
-             str(g["props"].get("name") or ""), float(g.get("level") or 0.0), str(g["props"].get("road_kind") or ""),
-             str(g.get("src", "")).startswith("proposal:")) for g in lines if g["kind"] == "road"]
+             str(g["props"].get("name") or ""), float(g.get("level") or 0.0), "rail" if g["kind"] == "rail" else str(g["props"].get("road_kind") or ""),
+             str(g.get("src", "")).startswith("proposal:")) for g in lines if g["kind"] in ("road", "rail")]  # 1.37: a railway is on the map and a block edge
     roads = [r[:7] for r in allr if not r[7]]  # previews are not picked
     proposal_roads = [r[:7] for r in allr if r[7]]  # 1.25: but pin_resolution clears them
     site = site or _site_empty()
@@ -5936,9 +6426,10 @@ def build(stage, feats, P):
     AZ, AH, AL, acell = A["zones"], A["height"], A["locked"], A["cell"]
     skip = set(P["suppress_ids"].split()) | (set(A["demolished"]) - set(AL)) | set(A["roads_removed"])
     # 1.15 Road Draw; a road of a pending proposal is "proposal:" (built, but its id is not the artist's yet)
-    feats = list(feats) + [dict(id=r["id"], kind="road", props=_road_feat_props({"class": r["cls"]}, r),
+    feats = list(feats) + [dict(id=r["id"], kind="rail" if r.get("kind") == "rail" else "road", props=_road_feat_props({"class": r["cls"]}, r),
                                 src=("authored:" if r["id"] in drawn else "proposal:") + r["id"],
-                                pts=[(x, None, z) for x, z in r["pts"]]) for r in A["roads"]]
+                                pts=[(x, r["ys"][i] if r.get("ys") else None, z) for i, (x, z) in enumerate(r["pts"])])
+                          for r in A["roads"]]  # 1.36: ys, the height of each point of a bridge or a ramp
     pedge = park_edge_roads(A["site"], P)  # 1.22: a Street-edge park's ring road, joined like a drawn road
     feats += pedge
     if A["road_edits"]:  # 1.21 Blueprint: plan roads widened, re-classed or named
@@ -6041,7 +6532,7 @@ def build(stage, feats, P):
         xlots = [dict(l, id="x_" + l["id"]) for l in _fresh_lots(xlots, lots)]  # x_: never the id of a frozen lot (the re-lay names lots by road)
         xids = {l["id"] for l in xlots}
         lots = lots + xlots
-    lots = _cut_lots(lots, A["site"])
+    lots = off_rails(_cut_lots(lots, A["site"]), lines, P["sidewalk"])  # 1.37: and the buildings stand clear of a railway
     zoning =P["zone_mode"] != "off" and (P["infill"] or painted)
     zc = dict({z: d["color"] for z, d in ZONES.items()}, **P["zone_colors"])
     gx, gz = P["zone_cell"]
@@ -6231,7 +6722,7 @@ def build(stage, feats, P):
         lots = [l for l in lots if l.get("pinned") or unpinned(l)]
         park_lots = [l for l in park_lots if unpinned(l)]
         substations = [l for l in substations if unpinned(l)]
-        gr = _ground_roads(lines)
+        gr = _ground_roads(lines) + [g for g in lines if g["kind"] == "rail" and not g["elevated"]]
         conflicts = [p["id"] for c, _, p in pinned  # a road over a pinned building: kept, and reported (1.25 shows it)
                      if any(float(_line_dists(np.array([c[0]]), np.array([c[1]]), g["pts"])[0])
                             < g["width"] / 2 + min(p["w"], p["d"]) / 2 for g in gr)]
@@ -6341,7 +6832,7 @@ def build(stage, feats, P):
     osite = A["site"]  # 1.22 Blueprint lakes and parks: bands, lawns, walls, trees and bridges, by owner tile
     if osite.get("lakes") or osite.get("parks"):
         for r in osite.get("lakes", ()):
-            tiles.setdefault(tile_of(r["pts"]), {}).setdefault("bands", []).append(r)
+            tiles.setdefault(tile_of(r.get("beach") or r["pts"]), {}).setdefault("bands", []).append(r)
         for r in osite.get("parks", ()):
             tiles.setdefault(tile_of(r["pts"]), {}).setdefault("lawns", []).append(r)
         for k, s in enumerate(park_walls(osite, lines, P)):
@@ -6380,6 +6871,12 @@ def build(stage, feats, P):
                 if r[2] - r[0] < 1 or r[3] - r[1] < 1 or (bounds and not any(_in_poly(mid, b) for b in bounds)):
                     continue
                 tiles.setdefault(tile_of([mid]), {}).setdefault("pads", {}).setdefault(zone_cell(ci, cj), []).append(r)
+
+    if xids and zoning and by_block:  # 1.36: a boundary drawn on a converted city carries its own ground (the plan's blocks have none there)
+        for r in boundary_ground(A["site"]):
+            mid = ((r[0] + r[2]) / 2, (r[1] + r[3]) / 2)
+            if not any(_in_poly(mid, ring) for _, ring, _ in blocks):
+                tiles.setdefault(tile_of([mid]), {}).setdefault("xpads", {}).setdefault(zone_of(mid), []).append(r)
 
     blk_zone = []
     if hfun and zoning and by_block:  # zone of each block, as its ground pad would get it
@@ -6483,6 +6980,7 @@ def build(stage, feats, P):
     rs = UsdRender.Settings.Define(stage, top + "/Render/Settings")
     rs.CreateResolutionAttr(Gf.Vec2i(1280, 720))
     rs.CreateCameraRel().SetTargets([top + "/Cameras/Skyline"])
+    rs.CreateIncludedPurposesAttr(["default", "render"])  # 1.37: renders always take the full models, never the viewport proxies
 
     # ---- street level: sidewalks, markings, lights, furniture, trees, vehicles, people (cached; LOD filters after)
     lod = None
@@ -6507,7 +7005,7 @@ def build(stage, feats, P):
     specs = dict(PROXY)
     specs.update({m["name"]: m for m in list(P["props_lib"]) + list(P["roof_lib"]) + [m for ms_ in P["street_lib"].values() for m in ms_]})
     skey = ("street", tuple((g["id"], len(g["pts"]), g["pts"][0], g["pts"][-1], g["width"]) for g in lines),
-            tuple(P[k] for k in ("sidewalk", "seed_dressing", "lay_roads", "lay_lights", "lay_furniture", "lay_trees",
+            tuple(P[k] for k in ("sidewalk", "seed_dressing", "lay_roads", "view_paint", "lay_lights", "lay_furniture", "lay_trees",
                                  "lay_vehicles", "lay_people", "dens_vehicles", "dens_people", "dens_trees", "dens_furniture",
                                  "light_spacing", "zone_mode", "seed_zone", "core_size", "suburb_ring", "farm_ring",
                                  "park_amount", "industrial_amount", "zone_noise", "terrain_relief", "terrain_scale",
@@ -6532,8 +7030,13 @@ def build(stage, feats, P):
             wt = DW[layer].get(akey((it[2][0], it[2][2])), 1.0)
             return wt >= 1.0 or _rand(P["seed_dressing"], "dress:" + it[0]) < wt
         street = {k: ([it for it in v if kept(k, it)] if k in DW else v) for k, v in street.items()}
+    RM = A["removed"]  # 1.36 Demolish: assets taken out one by one, by position
+    if RM:
+        street = {k: ([it for it in v if not any(abs(it[2][0] - x) < REMOVE_TOL and abs(it[2][2] - z) < REMOVE_TOL for x, z in RM[k])]
+                      if k in RM and k not in NOT_ASSETS else v) for k, v in street.items()}
     # street items sorted into tiles: cached too, so a look or massing edit on a huge city skips 100k+ lookups
-    tkey = (skey, size, None if lod is None else tuple(lod), P["lod_scale"], cam_eye, cam_dir, repr(sorted(DW.items())))
+    tkey = (skey, size, None if lod is None else tuple(lod), P["lod_scale"], cam_eye, cam_dir, repr(sorted(DW.items())),
+            repr(sorted(RM.items())))
 
     def in_face(layer, q):
         """Nothing stands in the Street camera's face; no tree in the first 30 m of its view down the curb."""
@@ -6599,11 +7102,13 @@ def build(stage, feats, P):
     # facades: a massing edit copies them from the last build and authors only the buildings.
     static_key = (skey, tuple((g["id"], tuple(g["pts"]), g["width"]) for g in lines), repr([f for f in F if f["kind"] not in ("road", "rail", "walkway")]),
                   tuple(P[k] for k in ("tile_size", "tiles_loaded", "zone_tint", "deck_thickness", "support_spacing", "level_height",
-                                       "road_width", "lot_frontage", "lot_depth", "lot_rows", "lot_method", "seed_layout", "infill")),
+                                       "road_width", "lot_frontage", "lot_depth", "lot_rows", "lot_method", "seed_layout", "infill",
+                                       "lay_rails", "rail_spacing")),
                   None if lod is None else tuple(lod), cam_eye, root,
                   None if flots is None else (tuple(sorted(tiles)), tuple(lo), tuple(hi)),  # the fill makes and drops tiles
                   repr(A["site"].get("parks")),  # 1.22: lawns live under Terrain (lakes are in F already)
-                  repr(sorted(DW.items())))  # 1.23 Dress: painted weights thin the static dressing too
+                  repr([A["site"].get(k) for k in ("cell", "cells", "areas", "cuts")]) if xids else None,  # 1.36: the added boundary's ground
+                  repr(sorted(DW.items())), repr(sorted(RM.items())))  # 1.23 Dress: painted weights thin the static dressing too; 1.36 removed assets
     static_hit = not reuse and _TILE_CACHE.get("static_key") == static_key
     street_spans = {}  # 1.35: ground street id -> {stretch: span}; None -> {id: cut vertices}; made at the first street ribbon
     atmo_lots, atmo_roof = [], []  # 1.28: buildings and rooftop units the atmosphere sources come from
@@ -6717,14 +7222,23 @@ def build(stage, feats, P):
                 _mesh(stage, zp, pts, [4] * len(rects), list(range(len(pts))))
                 stage.GetPrimAtPath(zp).SetCustomDataByKey("metropolaris", dict(kind="zone", zone=z, cells=len(rects), ownerTile=name))
                 bind(zp, ("zoneground_" + z) if P["zone_tint"] else "ground")
+            for z, rects in t.get("xpads", {}).items():  # 1.36: the ground of a boundary added to a converted city, just under the blocks' pads
+                pts = [q for r in rects for q in ((r[0], .015, r[1]), (r[2], .015, r[1]), (r[2], .015, r[3]), (r[0], .015, r[3]))]
+                zp = "%s/Terrain/Zones/x_%s" % (tp, z)
+                _mesh(stage, zp, pts, [4] * len(rects), list(range(len(pts))))
+                stage.GetPrimAtPath(zp).SetCustomDataByKey("metropolaris", dict(kind="zone", zone=z, cells=len(rects), ownerTile=name))
+                bind(zp, ("zoneground_" + z) if P["zone_tint"] else "ground")
         else:
             _mesh(stage, tp + "/Terrain/ground", [(x0, 0, z0), (x1, 0, z0), (x1, 0, z1), (x0, 0, z1)], [4], [0, 1, 2, 3])
         for r in (() if static_hit else t.get("bands", ())):  # 1.22: a lake's green band, under its water at the shore
             if r["band"] > 0:
                 bp = "%s/Terrain/LakeBands/%s" % (tp, r["id"])
-                _mesh(stage, bp, *_ribbon([(x, .02, z) for x, z in r["pts"] + r["pts"][:1]], 2 * r["band"], 0.0,
-                                          (lambda x, z: gy(x, z) + .02) if hfun else None))
-                bind(bp, "grass")
+                bline = r.get("beach") or r["pts"]  # 1.36: a shore's band is sand along its coast line only
+                bshut = r.get("closed", not r.get("beach"))
+                blift = .025 if r.get("beach") else .02
+                _mesh(stage, bp, *_ribbon([(x, blift, z) for x, z in bline + (bline[:1] if bshut else [])], 2 * r["band"], 0.0,
+                                          (lambda x, z, lift=blift: gy(x, z) + lift) if hfun else None))
+                bind(bp, "sand" if r.get("beach") else "grass")
         for r in (() if static_hit else t.get("lawns", ())):  # 1.22: a park's lawn
             lp = "%s/Terrain/Parks/%s" % (tp, r["id"])
             tri = _earclip(r["pts"])  # never fails: a ring it cannot clip is fanned
@@ -6746,7 +7260,7 @@ def build(stage, feats, P):
             pc.GetPrim().SetCustomDataByKey("metropolaris", dict(kind="parcels", count=len(t["parcels"]), ownerTile=name))
             bind(tp + "/Terrain/Parcels", "paint")
 
-        supports, hero_bands = [], ([], [])
+        supports, hero_bands, sleepers = [], ([], []), []
         for f in (() if static_hit else t.get("lines", [])):
             scope = {"walkway": "Pedestrian", "rail": "Rail"}.get(f["kind"], "Elevated" if f["elevated"] else "Streets")
             thick = P["deck_thickness"] if f["elevated"] else 0.0
@@ -6762,7 +7276,14 @@ def build(stage, feats, P):
                         street_spans.setdefault(sp_[0]["id"], {})[sp_[1]] = sp_
                     street_spans[None] = cuts_
                 _street_primvars(rp, f, street_spans[None].get(f["id"], [0, len(f["pts"]) - 1]), street_spans.get(f["id"], {}))
-            if scope in ("Pedestrian", "Rail"):
+            if scope == "Rail" and P["lay_rails"]:  # 1.37: the ribbon is the ballast bed; two rails on it, sleepers every rail_spacing m
+                bind(path, "ballast")
+                bed = [(x, y + lift, z) for x, y, z in f["pts"]]
+                (rp_, rc_, ri_), sl_ = rail_parts(bed, f["width"], P["rail_spacing"])
+                _mesh(stage, path + "_rails", rp_, rc_, ri_)
+                bind(path + "_rails", "metal")
+                sleepers += [("%s_%s" % (f["id"], s_[0]),) + s_[1:] for s_ in sl_ if near("rails", s_[2])]
+            elif scope in ("Pedestrian", "Rail"):
                 bind(path, "metal")
             if f["elevated"]:  # pillars, but never standing in a street below
                 for k, (p, _) in enumerate(_walk(f["pts"], P["support_spacing"], P["support_spacing"] / 2)):
@@ -6771,6 +7292,9 @@ def build(stage, feats, P):
                             x0 <= p[0] <= x1 and z0 <= p[2] <= z1 and _line_dist((p[0], p[2]), g["pts"]) < g["width"] / 2 + 1
                             for g, x0, z0, x1, z1 in ground_bb):
                         supports.append(("%s_s%02d" % (f["id"], k), 0, (p[0], base, p[2]), 0.0, (1.2, p[1] - thick - base, 1.2)))
+        if sleepers:
+            _cube_instancer(stage, tp + "/Transport/RailSleepers", sleepers)
+            bind(tp + "/Transport/RailSleepers", "concrete")
         if supports:
             _cube_instancer(stage, tp + "/Structures/Supports", supports)
         if t.get("pwalls"):  # 1.22: park walls, 0.6 m thick, 1 m high
@@ -7202,7 +7726,9 @@ def build(stage, feats, P):
                 bind(tp + "/Transport/Sidewalks", "concrete")
         for layer, path in STREET_PATHS:
             if st.get(layer):
-                _author_scatter(stage, tp + path, st[layer], specs, bind, P["library_detail"])
+                pi_ = _author_scatter(stage, tp + path, st[layer], specs, bind, P["library_detail"])
+                if layer == "paint":  # 1.36: drawn by the viewport only; Karma paints with the road material
+                    UsdGeom.Imageable(stage.GetPrimAtPath(tp + path)).CreatePurposeAttr(UsdGeom.Tokens.proxy)
         subs_ = []
         for l in t.get("substations", ()):  # transformers inside a chain-link fence
             (t0_, t1_), (cx_, cz_), w_, d_ = l["t"], l["c"], l["w"] * .9, l["d"] * .9
@@ -8227,12 +8753,40 @@ def optimize_info(node):
 
 
 # ---------------------------------------------------------------- publish
-def publish_stage(stage, outdir, city_root="/World/City", tiles=None, atmosphere=None):
+def _localize(layer, outdir, base, done, src_dir=None):
+    """1.37 proper publish: copy every file `layer` points at (absolute paths; with `src_dir`, relative ones too) into
+    <outdir>/assets/<name>_<hash>/ and rewrite the path relative to `base`, the folder the layer is written to. A copied USD file
+    is localized the same way, recursively, so a model keeps its textures. `done` maps an original file to its copy across layers.
+    (UsdUtils.LocalizeAsset writes truncated .usdc files in 20.5, so the copy is made here.)"""
+    import shutil
+
+    def fix(p):
+        q = p if p and os.path.isabs(p) else os.path.join(src_dir, p) if p and src_dir else None
+        if not q or not os.path.isfile(q):
+            return p
+        k = os.path.normcase(os.path.abspath(q))
+        if k not in done:
+            stem, ext = os.path.splitext(os.path.basename(q))
+            d = os.path.join(outdir, "assets", "%s_%s" % (stem, hashlib.blake2b(k.encode(), digest_size=4).hexdigest()))
+            os.makedirs(d, exist_ok=True)
+            done[k] = os.path.join(d, os.path.basename(q))
+            shutil.copy2(q, done[k])
+            lyr = Sdf.Layer.FindOrOpen(done[k]) if ext.lower() in (".usd", ".usda", ".usdc") else None
+            if lyr:
+                _localize(lyr, outdir, d, done, os.path.dirname(q))
+                lyr.Save()
+        rel = os.path.relpath(done[k], base).replace("\\", "/")
+        return rel if rel.startswith(".") else "./" + rel
+    UsdUtils.ModifyAssetPaths(layer, fix)
+
+def publish_stage(stage, outdir, city_root="/World/City", tiles=None, atmosphere=None, localize=False):
     """Write root.usda plus one payload layer per tile, with relative paths; `tiles` (1.25): only these tile names
     (None: all). `atmosphere` (1.28): {layer: [cached .vdb files]} copied to atmosphere/<layer>/ and referenced
     relatively (a shot publish); the other layers, the sources and their AOVs stay out (None: all of them; Global
-    Atmosphere stays). Returns the root file path."""
-    root = UsdUtils.FlattenLayerStack(stage)  # layers only: references to kit assets stay references
+    Atmosphere stays). `localize` (1.37): the models, their LOD / proxy files and the textures are copied into outdir/assets/
+    and referenced relatively, so the folder opens on any machine. Returns the root file path."""
+    root = UsdUtils.FlattenLayerStack(stage)
+    done = {}  # layers only: references to kit assets stay references
     publish_atmosphere(root, outdir, Sdf.Path(city_root).GetParentPath(), atmosphere)
     for junk in ("/HoudiniLayerInfo",):
         if root.GetPrimAtPath(junk):
@@ -8302,12 +8856,16 @@ def publish_stage(stage, outdir, city_root="/World/City", tiles=None, atmosphere
         Sdf.CopySpec(root, spec.path, tl, dst)
         tl.defaultPrim = spec.name
         strip(tl.GetPrimAtPath(dst), dst)
+        if localize:
+            _localize(tl, outdir, os.path.join(outdir, "tiles"), done)
         for c in list(spec.nameChildren):
             if not overs(c, spec.path):
                 del spec.nameChildren[c.name]
         spec.payloadList.Prepend(Sdf.Payload("./tiles/%s.usda" % spec.name))
         written.append((tl, os.path.join(outdir, "tiles", spec.name + ".usda")))
     root_file = os.path.join(outdir, "metropolaris_root.usda")
+    if localize:
+        _localize(root, outdir, outdir, done)
     written.append((root, root_file))
     for layer, path in written:  # export beside the target, then swap, so a failed publish leaves the old files
         tmp = path[:-5] + ".tmp.usda"
@@ -8333,11 +8891,16 @@ def publish_atmosphere(root, outdir, top, atmosphere):
             del air.nameChildren[spec.name]
     aov = root.GetPrimAtPath(top.AppendPath("Render/Atmosphere"))
     if aov and not atmosphere:  # the AOVs of the layers left out
+        apath = aov.path
         del aov.nameParent.nameChildren["Atmosphere"]
         rs = root.GetPrimAtPath(top.AppendPath("Render/Settings"))
         rel = rs.relationships.get("products") if rs else None
-        if rel:
-            rs.RemoveProperty(rel)
+        if rel:  # 1.37: the ID AOV product stays
+            left = [t for t in rel.targetPathList.GetAddedOrExplicitItems() if not t.HasPrefix(apath)]
+            if left:
+                rel.targetPathList.explicitItems = left
+            else:
+                rs.RemoveProperty(rel)
     moved = {}
     for l, files in atmosphere.items():
         d = os.path.join(outdir, "atmosphere", l)
@@ -8860,7 +9423,7 @@ def _atmo_range_cb(event, frame):
     import hou
     if event != hou.playbarEvent.GlobalFrameRangeChanged:
         return
-    t = hou.nodeType(hou.lopNodeTypeCategory(), "metropolaris::city::1.35")
+    t = hou.nodeType(hou.lopNodeTypeCategory(), "metropolaris::city::1.36")
     for n in t.instances() if t else ():
         if n.evalParm("atmo_on") and not n.evalParm("atmo_shot_range"):
             atmo_sync_shot(n)
@@ -9438,6 +10001,8 @@ def cook_optimize(lop):
         t1b = time.perf_counter()
         if P.get("merge_on"):
             merge_instancers(stage, P, report)
+        if P.get("aov_ids") or P.get("aov_light"):
+            report["aovIds"] = author_id_aovs(stage, P["city_root"].rstrip("/"), bool(P.get("aov_ids")), bool(P.get("aov_light")))
     except (ValueError, OSError) as e:
         raise hou.NodeError(str(e))
     t2 = time.perf_counter()
@@ -9486,7 +10051,8 @@ def author_atmo_aovs(stage, top, layers, animate):
     pd = UsdRender.Product.Define(stage, base + "/Product")
     pd.CreateProductNameAttr("render/atmosphere.$F4.exr")
     pd.CreateOrderedVarsRel().SetTargets(vars_)
-    rs.CreateProductsRel().SetTargets([pd.GetPath()])
+    rel = rs.CreateProductsRel()  # 1.37: beside the ID AOV product
+    rel.SetTargets([t for t in rel.GetTargets() if t != pd.GetPath()] + [pd.GetPath()])
 
 
 def cook_atmosphere(lop):

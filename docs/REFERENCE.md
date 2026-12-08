@@ -321,6 +321,27 @@ Demo `demos/metropolaris_markings.hip`.
   the release). *Sidewalks & Markings* switches the paint, **Paint Wear** (`road_wear`, look only: no recook of the tiles) fades and
   cracks it. Streets read at the same quality in a close render and in the viewport (Houdini GL / Storm).
 
+## Shores, bridges, interchanges and Demolish (1.36)
+- **See the street paint in the viewport.** Houdini's GL / Storm viewport does not draw the MaterialX road material, so the lane
+  lines, stop lines and crossings also exist as thin proxy-purpose stripes on ground streets (`view_paint`; Karma draws the material,
+  the viewport the stripes). Off with *view_paint* or *lay_roads*.
+- **Boundary grows the ground.** On a converted city a boundary you draw by hand gets its own ground pads (`x_<zone>`), so the new land is
+  not floating next to the plan; a cut takes its pads away.
+- **Shores.** *Lakes & Parks* (Blueprint) and the Road tool's *Shore* type (viewport, Interactive tab) draw a coast by Points, Freehand or
+  Bezier, optionally snapped to the grid. The sea lies on the chosen side with a 30 m sand beach (`sand` material, nothing is built on it);
+  *Island* closes the ring and puts the sea all round the city. Remove one like a lake.
+- **Bridges and multi-level interchanges.** The Road tool has the types Highway, Road, **Bridge** and **Interchange**. A bridge climbs at
+  6 % to its Height (4 to 12 m, default 9), runs on its deck over what lies below and comes down; the deck stands on pillars. An
+  interchange (Cloverleaf or Stack, one click, drag to turn it) is six roads: an upper highway on pillars, a lower highway on the
+  ground and four ramps. Roads with several heights keep them in `ys`.
+- **Roads by Bezier in the viewport.** The Road tool has the Modes Points, Freehand (drag a stroke) and Bezier (click an anchor, drag to
+  pull its handle, Enter finishes), and *Grid Snap*, in the viewport as well as in the Blueprint.
+- **Demolish takes anything.** In the viewport (Demolish, A) a click removes the building under the cursor or, when it stands in front, the
+  street asset (a light, tree, car, person, furniture); the same click again brings it back. In the Blueprint the new last step
+  **10 Demolish** removes a building, street asset, drawn road, lake, park, river, sea, shore or camera with one click; Shift-click brings back
+  a demolished building or asset. Assets are removed by position (`authored["removed"]`), so they stay removed when the city re-rolls.
+- **Rules retired.** The Rules tab is hidden (its parameters, Zone Rules and the rule presets still work in old scenes and from Python).
+
 ## Density and Variation (1.33)
 - **Arch / Density tab.** Region and Build On Every Parcel are gone from the node (a scene that stores one builds as before). Density
   (0 to 3, type up to 10) is the share of lots that get a building: 1 is the city as in 1.32, 0 builds nothing, a lower value only

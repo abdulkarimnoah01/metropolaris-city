@@ -66,7 +66,7 @@ if not OUT and not SCRATCH:
 HOME = os.path.dirname(OUT) if OUT else ROOT  # where the scene lives: $HIP
 PRE = "$HIP" if os.path.normcase(HOME) == os.path.normcase(ROOT) else "$HIP/" + os.path.relpath(ROOT, HOME).replace("\\", "/")
 OTLS = os.environ.get("METROPOLARIS_OTLS_DIR", "").replace("\\", "/") or ROOT + "/otls"
-for f in ("metropolaris_city_1.35.hda", "metropolaris_building_1.35.hda"):
+for f in ("metropolaris_city_1.36.hda", "metropolaris_building_1.36.hda"):
     hou.hda.installFile(OTLS + "/" + f, change_oplibraries_file=False)
 hou.hipFile.clear(suppress_save_prompt=True)
 hou.hscript("set -g HIP = %s" % HOME)
@@ -96,7 +96,7 @@ for name, eye, target, focal in (("Aerial_South", at(-10500, -600, 2600), at(-15
         cam.setInput(0, prev)
     prev = cam
 
-city = net.createNode("metropolaris::city::1.35", "Metropolaris")
+city = net.createNode("metropolaris::city::1.36", "Metropolaris")
 city.setInput(0, prev)
 city.setParms({"plan_source": "none", "gis_file": PRE + "/fixtures/manhattan.geojson", "zone_mode": "painted",
                "region": "generic", "lot_frontage": LOTS[0], "lot_depth": LOTS[1], "max_height": MAXH, "min_height": 12,

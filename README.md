@@ -34,13 +34,18 @@ The Battery to 120th Street, from OpenStreetMap, built with the city HDA and nat
 
 ## What is inside
 
-- **Metropolaris City** (`metropolaris::city::1.35`, Solaris LOP): a tiled USD city from a street pattern, drawn curves, a
+- **Metropolaris City** (`metropolaris::city::1.36`, Solaris LOP): a tiled USD city from a street pattern, drawn curves, a
   GeoJSON file or a Blueprint. Terrain, zoning, parcels, buildings, street dressing, utilities, lookdev, atmosphere, camera
   culling and level of detail, versioned publishes.
-- **Metropolaris Building** (`metropolaris::building::1.35`, SOP): a detailed building from native SOP nodes and one VEX
+- **Metropolaris Building** (`metropolaris::building::1.36`, SOP): a detailed building from native SOP nodes and one VEX
   wrangle, exported as a USD model for the city's Asset Library.
 
-Highlights of the current version (1.35):
+Highlights of the current version (1.36):
+
+- **Shores, bridges and interchanges**: draw a coast (Points, Freehand, Bezier, Grid Snap) with a sand beach, or an island ringed by sea; draw bridges and
+  multi-level highway interchanges, in the Blueprint and in the viewport. **Demolish** takes any building or street asset, and the street paint now shows in the viewport.
+
+- **Railways, a proper publish and full AOVs**: a Railway tool in the Interactive Mode (key F) draws two-rail track on a ballast bed, and buildings keep clear of it like roads. A Blueprint publish copies the models, proxies and textures into the version with relative paths: viewport proxies in Solaris, full models in a Karma render. The render product carries building, district, category and type ID planes, Cryptomatte layers, and lighting AOVs (direct and indirect diffuse and specular, transmission, emission, sun and sky groups, albedo, depth, N, P).
 
 - **Textured streets and a new HUD**: lane lines, stop lines, crosswalks and arrows are painted by the road material over baked textures (no marking geometry);
   the Interactive Mode has one heads-up display with a tool rail and the keys Q W E R T Y U I O P A S D.

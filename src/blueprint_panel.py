@@ -17,23 +17,26 @@ LAKE, LAWN, WALL = "#4a8fc7", "#7fb069", "#a89f91"  # 1.22: lake water, park law
 MARKED, LOCKED = "#e0218a", INK  # 1.22: an overridden building's outline, a locked one's (dashed); unlike any zone colour
 CAMERA = "#c2185b"  # 1.22: a camera's field of view
 NOFIT = "#d62828"
+SAND = "#e3cf94"  # 1.36: a shore's beach
 CUT = "#d62828"  # 1.34: a cut (parts taken out of the city), hatched
 DRESS = "#5a3e8c"  # 1.23 11 Dress: the painted weights of the current layer  # 1.23: a lot no palette asset fits (hatched)
 STEPS = (("boundary", "1 Boundary"), ("fill", "2 Fill"), ("districts", "3 Districts"), ("roads", "4 Roads"),
          ("open", "5 Lakes & Parks"), ("cameras", "6 Cameras"), ("dress", "7 Dress"),
-         ("lookdev", "8 Lookdev"), ("publish", "9 Publish"))  # 1.27: the tokens of BLUEPRINT_STEPS
+         ("lookdev", "8 Lookdev"), ("publish", "9 Publish"), ("demolish", "10 Demolish"))  # 1.27: the tokens of BLUEPRINT_STEPS
 HELP = {"boundary": "Click cells to add them; touching cells form one area. Free and Grid draw an area: click points, "
                     "Enter closes. Cut takes a part out of the city (Also Cut Streets takes its streets too). Ctrl-click removes. "
                     "On a converted city the grid stays; what you add here fills beside it.",
         "fill": "The boundary fills with buildings. Change the settings to re-roll; draw a shape to mix it in.",
         "districts": "Pick a colour, select buildings, Apply. Colours stay on the ground when the fill changes.\n"
                      "Click a building, drag a box or Alt-drag a lasso; Shift adds to the selection.",
-        "roads": "Pick Highway or Road and a Mode: Points (click, Enter finishes), Freehand (drag a stroke) or Bezier (click an "
-                 "anchor, drag to pull its handle, Enter finishes). Ctrl-click a road removes it; Shift-click "
+        "roads": "Pick Highway, Road, Bridge or Interchange and a Mode: Points (click, Enter finishes), Freehand (drag a stroke) "
+                 "or Bezier (click an anchor, drag to pull its handle, Enter finishes). A bridge climbs at 6 % to its Height; an "
+                 "interchange is placed with a click (drag to turn it). Ctrl-click a road removes it; Shift-click "
                  "selects it to set its width. Blocks a road closes re-lay into rows.",
-        "open": "Pick Lake or Park (or River or Sea); drag freehand or click points, Enter finishes. A river follows the line "
-                "(Width) and runs on past both ends; a sea lies on one side of the coast line you draw. Ctrl-click a "
-                "lake, park, river or sea removes it. Buildings inside go; two rows face a park; streets cross water on bridges.",
+        "open": "Pick Lake or Park (or River, Sea or Shore); drag freehand or click points, Enter finishes. A river follows the line "
+                "(Width) and runs on past both ends; a sea lies on one side of the coast line you draw; a shore is a sea with a "
+                "sand beach (draw it by Points, Freehand or Bezier, Grid Snap; Island puts the sea all round a closed ring). "
+                "Ctrl-click a lake, park, river, sea or shore removes it. Buildings inside go; two rows face a park; streets cross water on bridges.",
         "cameras": "Drag from where a camera stands to what it looks at. Pick Street, Rooftop or Aerial first. "
                    "Ctrl-click a camera removes it.",
         "dress": "Pick a layer, then drag on the map: Erase thins it there, Paint brings it back. Detail = Built shows "
@@ -41,6 +44,8 @@ HELP = {"boundary": "Click cells to add them; touching cells form one area. Free
         "publish": "Publish writes the next version to the Publish Folder and checks it in a clean stage. While "
                    "proposals wait, the parcels they change are cross-hatched and listed; resolve each pinned building "
                    "a road runs over (Move, Shrink or Release). Progress marks a district's state; it travels with the publish.",
+        "demolish": "Click a building, street asset (light, tree, car, person, furniture), drawn road, lake, park, river, sea, "
+                    "shore or camera to take it out. Shift-click brings back a demolished building or asset.",
         "lookdev": "Pick the light, then a district or select buildings and set their lit windows and wear. Select "
                    "something in the viewport or a Karma render and press Locate to find it here."}
 # 1.34 styles: the paper, grid, ink (outlines and text), the boundary tint, a building with no district, asphalt, water,
@@ -177,8 +182,10 @@ class MapView(QtWidgets.QGraphicsView):
     # ---- drawing
     def set_layers(self, L, zone_colours=None, cell_grid=False):
         keep = self.user_view and self.L is not None  # 1.34: every redraw keeps the zoom and the pan the artist chose
-        if keep:
-            t0, c0 = QtGui.QTransform(self.transform()), self.mapToScene(self.viewport().rect().center())
+        if keep:  # 1.36: the exact scroll position too: centerOn rounds, so each redraw (every cursor move while drawing) crept a pixel
+            t0, r0 = QtGui.QTransform(self.transform()), QtCore.QRectF(self.sceneRect())
+            c0 = self.mapToScene(self.viewport().rect().center())
+            hv0, vv0 = self.horizontalScrollBar().value(), self.verticalScrollBar().value()
         self.L = L
         sc = self.scene()
         sc.clear()
@@ -187,7 +194,11 @@ class MapView(QtWidgets.QGraphicsView):
         sc.setSceneRect(x0 - pad, z0 - pad, x1 - x0 + 2 * pad, z1 - z0 + 2 * pad)
         if keep:
             self.setTransform(t0)
-            self.centerOn(c0)
+            if self.sceneRect() == r0:  # the plan did not grow: put the scroll bars back exactly
+                self.horizontalScrollBar().setValue(hv0)
+                self.verticalScrollBar().setValue(vv0)
+            else:  # it did: keep the same centre
+                self.centerOn(c0)
         step = L["grid"] if cell_grid else 10 ** math.floor(math.log10(max(x1 - x0, z1 - z0, 10.0) / 4))
         gx0, gz0 = math.floor((x0 - pad) / step) * step, math.floor((z0 - pad) / step) * step
         gx = [gx0 + i * step for i in range(int((x1 - gx0 + pad) / step) + 2)]
@@ -230,11 +241,17 @@ class MapView(QtWidgets.QGraphicsView):
         for _, ring, band in L.get("lakes", ()):  # 1.22: the band, then the park lawns, then the water over both
             if band > 0:
                 sc.addPath(_path([ring]), _pen(LAWN, 2 * band, cosmetic=False), QtGui.QBrush())
+        for _, line, shut, width in L.get("beaches", ()):  # 1.36: a shore's sand, on the coast line
+            sc.addPath(_path(lines=[line + line[:1] if shut else line]), _pen(SAND, 2 * width, cosmetic=False), QtGui.QBrush())
         if L.get("parks"):
             sc.addPath(_path([r for _, r, _ in L["parks"]]), _pen(WALL, 2), _brush(LAWN))
         if L.get("lakes"):
             sc.addPath(_path([r for _, r, _ in L["lakes"]]), _pen(LAKE, 1), _brush(LAKE))
-        ground =[r for r in L["roads"] if r[4] <= 0 and len(r[1]) > 1]
+        rails = [r[1] for r in L["roads"] if len(r) > 6 and r[6] == "rail" and len(r[1]) > 1]  # 1.37: a railway: a dark line with white ties
+        ground = [r for r in L["roads"] if r[4] <= 0 and len(r[1]) > 1 and not (len(r) > 6 and r[6] == "rail")]
+        if rails:
+            sc.addPath(_path(lines=rails), _pen(INK, 4))
+            sc.addPath(_path(lines=rails), _pen("#ffffff", 2, style=QtCore.Qt.DashLine))
         if ground:  # 1.22 a simplified street: one asphalt surface (roads that meet merge), curbs on its outline, a
             # dashed centre line; a highway's divider and lane lines, each road's clipped where it meets another
             area, clips = _road_surface(ground)
@@ -797,28 +814,146 @@ class DistrictTool(Tool):
             L["proposals"].append(("ghost", "district", [list(q) for q in ring]))
 
 
-class RoadTool(Tool):
-    """4 Roads (1.22): Highway or Road, click points, Enter finishes; points snap to road ends, junctions and streets
-    within 10 px, or to the cell grid with Grid Snap. Ctrl-click a drawn road removes it. Shift-click any road (drawn or
-    of the plan) selects it; Apply Width widens or narrows it (1.25, one road_edit: a proposal with Live Edits off). The
-    road type and Grid Snap are window state only: nothing cooks. 1.34 Mode: Points (as before), Freehand (drag a stroke;
-    it is simplified and smoothed) and Bezier (click an anchor, drag to pull its handle, Enter commits the curve); all three
-    commit a plain road."""
-    closed = False
+class LineTool(Tool):
+    """1.36: a Tool that draws a line three ways: Points (click, Enter finishes), Freehand (drag a stroke; it is simplified and
+    smoothed) or Bezier (click an anchor, drag to pull its handle, Enter commits the curve), with Grid Snap to the boundary's
+    cells. A subclass says when the modes apply (`lines`), where a plain click goes (`line_click`) and what a stroke commits
+    (`stroke`)."""
 
-    def settings(self, form):
-        self.rid = None
+    def line_ui(self, form):
         self.drag, self.anchors, self.pull = None, [], False
         self.mode = ButtonBar((("points", "Points"), ("freehand", "Freehand"), ("bezier", "Bezier")))
         self.mode.changed.connect(self.set_mode)
         form.addRow(self.mode)
-        self.type = ButtonBar((("highway", "Highway"), ("road", "Road")))
-        self.type.set_current("road")
-        form.addRow(self.type)
         self.snap = QtWidgets.QCheckBox("Grid Snap")
         self.snap.setToolTip("Snap each point to the boundary's cell grid")
         self.snap.toggled.connect(lambda on: (self.bump(), self.panel.refresh()))
         form.addRow(self.snap)
+
+    def lines(self):
+        return True
+
+    def line_click(self, x, z, ctrl=False, shift=False):
+        Tool.click(self, x, z)
+
+    def stroke(self, pts):
+        self.finish(pts)
+
+    def ghost_kind(self):
+        return "road"
+
+    def set_mode(self, mode):
+        self.mode.set_current(mode)
+        self.pts, self.drag, self.anchors, self.pull = [], None, [], False
+        self.bump()
+        self.panel.refresh()
+
+    def free_place(self, x, z):
+        return float(x), float(z)
+
+    def place(self, x, z):
+        if self.snap.isChecked():
+            c = self.panel.authored()["site"]["cell"]
+            return float(round(x / c) * c), float(round(z / c) * c)
+        return self.free_place(x, z)
+
+    def event(self, kind, x, z, ev):
+        mode = self.mode.current() if self.lines() else "points"
+        if kind == "press" and ev.button() == QtCore.Qt.LeftButton:
+            ctrl, shift = bool(ev.modifiers() & QtCore.Qt.ControlModifier), bool(ev.modifiers() & QtCore.Qt.ShiftModifier)
+            if ctrl or shift or mode == "points":
+                self.line_click(x, z, ctrl, shift)
+            elif mode == "freehand":
+                self.drag = [self.place(x, z)]
+            else:  # Bezier: an anchor; dragging pulls its out handle (the in handle mirrors it)
+                px, pz = self.place(x, z)
+                self.anchors.append([px, pz, 0.0, 0.0])
+                self.pull = True
+                self.bump()
+                self.panel.refresh()
+        elif kind == "move" and self.drag is not None:
+            self.drag.append(self.place(x, z))
+            self.bump()
+            self.panel.refresh()
+        elif kind == "move" and self.pull:
+            a = self.anchors[-1]
+            a[2], a[3] = float(x) - a[0], float(z) - a[1]
+            self.bump()
+            self.panel.refresh()
+        elif kind == "release" and self.drag is not None:
+            d, self.drag = self.drag + [self.place(x, z)], None
+            if len(d) > 3 and max(math.hypot(p[0] - d[0][0], p[1] - d[0][1]) for p in d) >= 5 * self.panel.map.tolerance() / 3:
+                self.pts = []
+                self.bump()
+                self.panel.run(lambda: self.stroke(self.panel.m.freehand_simplify(d)))
+            else:  # a click (no drag): a point, as in Points
+                self.line_click(*d[0])
+        elif kind == "release" and self.pull:
+            self.pull = False
+        elif kind == "double" and mode == "bezier":
+            self.key(QtCore.Qt.Key_Return)
+        else:
+            Tool.event(self, kind, x, z, ev)
+
+    def key(self, key):
+        if not self.lines() or self.mode.current() != "bezier":
+            return Tool.key(self, key)
+        if key in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter):
+            a, self.anchors, self.pull = self.anchors, [], False
+            self.bump()
+            if len(a) >= 2:
+                self.panel.run(lambda: self.stroke(self.panel.m.bezier_flatten([(x, z, -hx, -hz, hx, hz) for x, z, hx, hz in a])))
+            elif a:
+                self.say("A Bezier line needs two anchors; this one was dropped.")
+                self.panel.refresh()
+            return True
+        if key == QtCore.Qt.Key_Backspace and self.anchors:
+            self.anchors.pop()
+        elif key == QtCore.Qt.Key_Escape:
+            self.anchors, self.pull = [], False
+        else:
+            return False
+        self.bump()
+        self.panel.refresh()
+        return True
+
+    def decorate(self, L):
+        kind = self.ghost_kind()
+        if self.anchors:
+            if len(self.anchors) > 1:
+                L["proposals"].append(("ghost", kind, [list(p) for p in self.panel.m.bezier_flatten(
+                    [(x, z, -hx, -hz, hx, hz) for x, z, hx, hz in self.anchors])]))
+            for x, z, hx, hz in self.anchors:  # the handles, as thin lines through each anchor
+                if hx or hz:
+                    L["proposals"].append(("ghost", "road", [[x - hx, z - hz], [x + hx, z + hz]]))
+        elif self.drag and len(self.drag) > 1:
+            L["proposals"].append(("ghost", kind, [list(p) for p in self.drag]))
+        else:
+            Tool.decorate(self, L)
+
+
+class RoadTool(LineTool):
+    """4 Roads (1.22): Highway, Road, Bridge or Interchange. Highway and Road: click points, Enter finishes; points snap to road
+    ends, junctions and streets within 10 px, or to the cell grid with Grid Snap. Ctrl-click a drawn road removes it.
+    Shift-click any road (drawn or of the plan) selects it; Apply Width widens or narrows it (1.25, one road_edit: a
+    proposal with Live Edits off). The road type and Grid Snap are window state only: nothing cooks. 1.34 Mode: Points
+    (as before), Freehand (drag a stroke; it is simplified and smoothed) and Bezier (click an anchor, drag to pull its
+    handle, Enter commits the curve); all three commit a plain road. 1.36 Bridge: the same three ways; the deck climbs at 6 %
+    from both ends to Height. Interchange: Cloverleaf or Stack, a click centres it (drag to turn the upper highway),
+    Height is the upper highway's."""
+
+    def settings(self, form):
+        self.rid = None
+        self.yaw = None
+        self.line_ui(form)
+        self.type = ButtonBar((("highway", "Highway"), ("road", "Road"), ("bridge", "Bridge"), ("interchange", "Interchange"),
+                                 ("rail", "Railway")))
+        self.type.set_current("road")
+        self.type.changed.connect(self.set_type)
+        form.addRow(self.type)
+        self.ikind = ButtonBar((("cloverleaf", "Cloverleaf"), ("stack", "Stack")))
+        form.addRow("Interchange", self.ikind)
+        self.height = self.spin(form, "Height", self.panel.m.BRIDGE_H, 4, 12, 1, "Metres the bridge deck, or the interchange's upper highway, stands above the ground (4 to 12 m)")
         self.picked = QtWidgets.QLabel("No road selected (Shift-click one)")
         form.addRow(self.picked)
         self.width = QtWidgets.QDoubleSpinBox()
@@ -830,12 +965,22 @@ class RoadTool(Tool):
         apply_.clicked.connect(self.apply_width)
         form.addRow("Width", self.width)
         form.addRow(apply_)
+        self.set_type("road")
 
-    def set_mode(self, mode):
-        self.mode.set_current(mode)
-        self.pts, self.drag, self.anchors, self.pull = [], None, [], False
+    def set_type(self, kind):
+        self.type.set_current(kind)
+        form = self.panel.task.form
+        for w, show in ((self.ikind, kind == "interchange"), (self.height, kind in ("bridge", "interchange"))):
+            w.setVisible(show)
+            form.labelForField(w).setVisible(show)
+        self.mode.setVisible(kind != "interchange")
+        self.pts, self.drag, self.anchors, self.pull, self.yaw = [], None, [], False, None
         self.bump()
-        self.panel.refresh()
+        if getattr(self.panel, "tool", None) is self:
+            self.panel.refresh()
+
+    def lines(self):
+        return self.type.current() != "interchange"
 
     def apply_width(self):
         if self.rid is None:
@@ -843,12 +988,9 @@ class RoadTool(Tool):
         rid, w = self.rid, float(self.width.value())
         self.panel.run(lambda: self.panel.commit("road_edit", {"rid": rid, "w": w}))
 
-    def place(self, x, z):
-        if self.snap.isChecked():
-            c = self.panel.authored()["site"]["cell"]
-            return float(round(x / c) * c), float(round(z / c) * c)
+    def free_place(self, x, z):
         m, ix = self.panel.m, self.panel.m.lot_index(self.panel.root())
-        if ix and ix["roads"]:
+        if ix and ix["roads"] and self.type.current() in ("highway", "road"):
             x, z, _ = m.snap_plan_point(m.road_snap_arrays(ix["roads"]), x, z, 10 * self.panel.map.tolerance() / 3)
         return float(x), float(z)
 
@@ -873,140 +1015,122 @@ class RoadTool(Tool):
             return
         self.panel.run(lambda: self.panel.commit("remove_road", {"rid": road[0]}))
 
-    def event(self, kind, x, z, ev):
-        mode = self.mode.current()
-        if kind == "press" and ev.button() == QtCore.Qt.LeftButton:
-            ctrl, shift = bool(ev.modifiers() & QtCore.Qt.ControlModifier), bool(ev.modifiers() & QtCore.Qt.ShiftModifier)
-            if ctrl or shift or mode == "points":
-                self.click(x, z, ctrl, shift)
-            elif mode == "freehand":
-                self.drag = [(float(x), float(z))]
-            else:  # Bezier: an anchor; dragging pulls its out handle (the in handle mirrors it)
-                px, pz = self.place(x, z)
-                self.anchors.append([px, pz, 0.0, 0.0])
-                self.pull = True
-                self.bump()
-                self.panel.refresh()
-        elif kind == "move" and self.drag is not None:
-            self.drag.append((float(x), float(z)))
-            self.bump()
-            self.panel.refresh()
-        elif kind == "move" and self.pull:
-            a = self.anchors[-1]
-            a[2], a[3] = float(x) - a[0], float(z) - a[1]
-            self.bump()
-            self.panel.refresh()
-        elif kind == "release" and self.drag is not None:
-            d, self.drag = self.drag + [(float(x), float(z))], None
-            if len(d) > 3 and max(math.hypot(p[0] - d[0][0], p[1] - d[0][1]) for p in d) >= 5 * self.panel.map.tolerance() / 3:
-                self.pts = []
-                self.bump()
-                self.panel.run(lambda: self._road(self.panel.m.freehand_simplify(d)))
-            else:  # a click (no drag): a point, as in Points
-                self.click(*d[0])
-        elif kind == "release" and self.pull:
-            self.pull = False
-        elif kind == "double" and mode == "bezier":
-            self.key(QtCore.Qt.Key_Return)
-        else:
-            Tool.event(self, kind, x, z, ev)
+    line_click = click
 
-    def key(self, key):
-        if self.mode.current() != "bezier":
-            return Tool.key(self, key)
-        if key in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter):
-            a, self.anchors, self.pull = self.anchors, [], False
-            self.bump()
-            if len(a) >= 2:
-                self.panel.run(lambda: self._road(self.panel.m.bezier_flatten([(x, z, -hx, -hz, hx, hz) for x, z, hx, hz in a])))
-            elif a:
-                self.say("A Bezier road needs two anchors; this one was dropped.")
+    def event(self, kind, x, z, ev):
+        if self.type.current() == "interchange" and not (ev.modifiers() & (QtCore.Qt.ControlModifier | QtCore.Qt.ShiftModifier)):
+            if kind == "press" and ev.button() == QtCore.Qt.LeftButton:
+                self.drag = [self.place(x, z)]
+                self.yaw = 0.0
+            elif kind == "move" and self.drag is not None:
+                p0 = self.drag[0]
+                if math.hypot(x - p0[0], z - p0[1]) > 5 * self.panel.map.tolerance() / 3:
+                    self.yaw = math.atan2(z - p0[1], x - p0[0])
+                self.bump()
                 self.panel.refresh()
-            return True
-        if key == QtCore.Qt.Key_Backspace and self.anchors:
-            self.anchors.pop()
-        elif key == QtCore.Qt.Key_Escape:
-            self.anchors, self.pull = [], False
-        else:
-            return False
-        self.bump()
-        self.panel.refresh()
-        return True
+            elif kind == "release" and self.drag is not None:
+                (px, pz), yaw, self.drag, self.yaw = self.drag[0], self.yaw or 0.0, None, None
+                self.bump()
+                data = {"x": px, "z": pz, "yaw": round(yaw, 4), "kind": self.ikind.current(), "h": self.height.value()}
+                self.panel.run(lambda: self.panel.commit("interchange_add", data))
+            return
+        LineTool.event(self, kind, x, z, ev)
 
     def decorate(self, L):
-        if self.anchors:
-            if len(self.anchors) > 1:
-                L["proposals"].append(("ghost", "road", [list(p) for p in self.panel.m.bezier_flatten(
-                    [(x, z, -hx, -hz, hx, hz) for x, z, hx, hz in self.anchors])]))
-            for x, z, hx, hz in self.anchors:  # the handles, as thin lines through each anchor
-                if hx or hz:
-                    L["proposals"].append(("ghost", "road", [[x - hx, z - hz], [x + hx, z + hz]]))
-        elif self.drag and len(self.drag) > 1:
-            L["proposals"].append(("ghost", "road", [list(p) for p in self.drag]))
+        if self.drag and self.type.current() == "interchange":
+            m, (px, pz), yaw = self.panel.m, self.drag[0], self.yaw or 0.0
+            cs, sn = math.cos(yaw), math.sin(yaw)
+            for r in m.interchange_roads(self.ikind.current(), self.height.value()):
+                L["proposals"].append(("ghost", "road", [[px + q[0] * cs - q[1] * sn, pz + q[0] * sn + q[1] * cs] for q in r["pts"]]))
         else:
-            Tool.decorate(self, L)
+            LineTool.decorate(self, L)
+
+    def stroke(self, pts):
+        self.finish(pts)
 
     def finish(self, pts):
-        self._road(pts)
+        kind, m = self.type.current(), self.panel.m
+        if kind == "bridge":
+            self.panel.commit("bridge_add", {"pts": pts, "h": self.height.value()})
+        else:
+            self.panel.commit("road", dict(pts=pts, **m.BLUEPRINT_ROADS[kind]))
 
-    def _road(self, pts):
-        self.panel.commit("road", dict(pts=pts, **self.panel.m.BLUEPRINT_ROADS[self.type.current()]))
 
-
-class OpenTool(Tool):
+class OpenTool(LineTool):
     """5 Lakes & Parks (1.22): Lake or Park; drag freehand (a lasso) or click points, Enter finishes. A lake's shore is
     always smoothed; a park keeps its clicked corners and is smoothed when drawn freehand. Park: Edge Street (a road
     runs around it) or Sidewalk; Lake: Band, the grass ring between the water and the buildings. Ctrl-click a lake or
     park removes it. 1.32 River: a line, Width across, Band; the water runs on past both ends. Sea: a coast line, the water
-    on its Right or Left (looking along the way you drew it), reaching far past the city. Type, Edge, Band, Width and
-    Water Side are window state only: nothing cooks."""
+    on its Right or Left (looking along the way you drew it), reaching far past the city. 1.36 Shore: a coast with a sand
+    Beach on the land side, drawn by Points, Freehand or Bezier, with Grid Snap; the sea lies on its Right or Left, or
+    with Island all round the closed ring. Type, Edge, Band, Width, Beach and Water Side are window state only: nothing cooks."""
     closed = True
 
     def settings(self, form):
-        self.drag = None
-        self.type = ButtonBar((("lake", "Lake"), ("park", "Park"), ("river", "River"), ("sea", "Sea")))
+        self.line_ui(form)
+        self.type = ButtonBar((("lake", "Lake"), ("park", "Park"), ("river", "River"), ("sea", "Sea"), ("shore", "Shore")))
         self.type.changed.connect(self.set_type)
         form.addRow(self.type)
         self.width = self.spin(form, "Width", self.panel.m.RIVER_WIDTH, 5, 500, 5, "Metres across the river")
         self.side = ButtonBar((("right", "Right"), ("left", "Left")))
         self.side.setToolTip("The side of the coast line the sea lies on, looking along the way you draw it")
         form.addRow("Water Side", self.side)
+        self.island = QtWidgets.QCheckBox("Island")
+        self.island.setToolTip("Close the line into a ring: the sea lies all round it, outside")
+        self.island.toggled.connect(lambda on: self.set_type("shore"))
+        form.addRow(self.island)
         self.edge = ButtonBar((("street", "Street"), ("sidewalk", "Sidewalk")))
         self.edge.setToolTip("Street: a road runs around the park, the buildings face it across the road. Sidewalk: the "
                              "buildings stand behind the wall, a sidewalk between.")
         form.addRow("Edge", self.edge)
         self.band = self.spin(form, "Band", self.panel.m.LAKE_BAND, 0, 200, 5, "Metres of grass and trees between the "
                               "water and the buildings")
+        self.beach = self.spin(form, "Beach", self.panel.m.BEACH_WIDTH, 0, 200, 5, "Metres of sand on the land side of the coast")
         self.set_type("park")
+
+    def lines(self):
+        return self.type.current() in ("river", "sea", "shore")
 
     def set_type(self, kind):
         self.type.set_current(kind)
         form = self.panel.task.form
         for w, show in ((self.edge, kind == "park"), (self.band, kind in ("lake", "river")), (self.width, kind == "river"),
-                        (self.side, kind == "sea")):
+                        (self.side, kind == "sea" or kind == "shore" and not self.island.isChecked()), (self.beach, kind == "shore"),
+                        (self.island, kind == "shore"), (self.mode, kind in ("river", "sea", "shore")), (self.snap, True)):
             w.setVisible(show)
-            form.labelForField(w).setVisible(show)
-        self.closed = kind in ("lake", "park")  # a river and a sea are lines
-        self.pts, self.drag = [], None
+            if form.labelForField(w):
+                form.labelForField(w).setVisible(show)
+        self.closed = kind in ("lake", "park") or kind == "shore" and self.island.isChecked()
+        self.pts, self.drag, self.anchors, self.pull = [], None, [], False
         self.bump()
 
+    def ghost_kind(self):
+        return "district" if self.closed else "road"
+
+    def line_click(self, x, z, ctrl=False, shift=False):
+        if ctrl:
+            return self.remove(x, z)
+        Tool.click(self, x, z)
+
     def event(self, kind, x, z, ev):
-        if kind == "press" and ev.button() == QtCore.Qt.LeftButton:
+        if self.lines():
+            return LineTool.event(self, kind, x, z, ev)
+        if kind == "press" and ev.button() == QtCore.Qt.LeftButton:  # a lake or a park: a drag is a lasso, a click a point
             if ev.modifiers() & QtCore.Qt.ControlModifier:
                 return self.remove(x, z)
-            self.drag = [(float(x), float(z))]
+            self.drag = [self.place(x, z)]
         elif kind == "move" and self.drag is not None:
-            self.drag.append((float(x), float(z)))
+            self.drag.append(self.place(x, z))
             self.bump()
             self.panel.refresh()
         elif kind == "release" and self.drag is not None:
-            d, self.drag = self.drag + [(float(x), float(z))], None
+            d, self.drag = self.drag + [self.place(x, z)], None
             if len(d) > 3 and max(math.hypot(p[0] - d[0][0], p[1] - d[0][1]) for p in d) >= 5 * self.panel.map.tolerance() / 3:
                 self.pts = []
                 self.bump()
                 self.panel.run(lambda: self.finish(d[:-1] if d[-1] == d[-2] else d, freehand=True))
-            else:  # a click (no drag): a point, as the other steps' tools
-                self.click(*d[0])
+            else:
+                Tool.click(self, *d[0])
         else:
             Tool.event(self, kind, x, z, ev)
 
@@ -1017,11 +1141,8 @@ class OpenTool(Tool):
             return
         self.panel.run(lambda: self.panel.commit("open_remove", {"oid": hit[1]}))
 
-    def decorate(self, L):
-        if self.drag and len(self.drag) > 1:
-            L["proposals"].append(("ghost", "district" if self.closed else "road", [list(p) for p in self.drag]))
-        else:
-            Tool.decorate(self, L)
+    def stroke(self, pts):
+        self.finish(pts, freehand=True)
 
     def finish(self, pts, freehand=False):
         kind = self.type.current()
@@ -1031,9 +1152,11 @@ class OpenTool(Tool):
             self.panel.commit("river_add", {"pts": pts, "width": self.width.value(), "band": self.band.value()})
         elif kind == "sea":
             self.panel.commit("sea_add", {"pts": pts, "water": self.side.current()})
+        elif kind == "shore":
+            self.panel.commit("shore_add", {"pts": pts, "water": self.side.current(), "beach": self.beach.value(),
+                                            "closed": self.island.isChecked()})
         else:
             self.panel.commit("park_add", {"pts": pts, "edge": self.edge.current(), "smooth": freehand})
-
 
 VIEWS = {"street": (1.7, 10.0), "rooftop": (60.0, 20.0), "aerial": (300.0, 0.0)}  # camera / look height, metres
 
@@ -1479,6 +1602,52 @@ class PublishTool(Tool):
 TOOLS["publish"] = PublishTool
 
 
+class DemolishTool(Tool):
+    """10 Demolish (1.36): a click takes out what is under the cursor: a camera, a street asset (light, tree, car, person,
+    furniture), a building, a drawn road or a lake, park, river, sea or shore. Shift-click brings back the asset or the
+    demolished building there. Each click is one Blueprint edit."""
+
+    def settings(self, form):
+        form.addRow(QtWidgets.QLabel("Click: demolish.  Shift-click: bring back."))
+
+    def reach(self):  # an asset is a point: 3 px on the map, kept between 1.5 and 4 m
+        return max(1.5, min(4.0, self.panel.map.tolerance()))
+
+    def event(self, kind, x, z, ev):
+        if kind == "press" and ev.button() == QtCore.Qt.LeftButton:
+            self.hit(float(x), float(z), bool(ev.modifiers() & QtCore.Qt.ShiftModifier))
+
+    def hit(self, x, z, restore):
+        p, m, mp = self.panel, self.panel.m, self.panel.map
+        asset = m.asset_near(x, z, self.reach())
+        if restore:
+            gone = [(l, ax, az) for l, pts in p.authored().get("removed", {}).items() for ax, az in pts
+                    if math.hypot(ax - x, az - z) <= self.reach()]
+            if gone:
+                return p.run(lambda: p.commit("remove_assets", {"items": gone[:1], "on": False}))
+            lid = next((i for i, q, _ in (mp.L or {}).get("lots", ()) if i in p.authored()["demolished"] and _in_ring(q, x, z)), None)
+            if lid is None:
+                return self.say("Nothing demolished here.")
+            return p.run(lambda: p.commit("mark", {"mark": "demolished", "ids": [lid], "on": False}))
+        name = mp.pick_camera(x, z)
+        if name is not None:
+            return p.run(lambda: p.commit("camera_remove", {"name": name}))
+        if asset is not None:
+            return p.run(lambda: p.commit("remove_assets", {"items": [asset[:1] + asset[2:]], "on": True}))
+        hit = mp.pick(x, z)
+        if hit and hit[0] == "lot":
+            return p.run(lambda: p.commit("mark", {"mark": "demolished", "ids": [hit[1]], "on": True}))
+        road = next((r for r in (mp.L or {}).get("roads", ()) if hit and hit == ("road", r[0]) and r[5]), None)
+        if road is not None:
+            return p.run(lambda: p.commit("remove_road", {"rid": road[0]}))
+        if mp.pick_open(x, z) is not None:
+            return p.run(lambda: p.commit("open_remove", {"oid": mp.pick_open(x, z)[1]}))
+        self.say("Nothing to demolish here.")
+
+
+TOOLS["demolish"] = DemolishTool
+
+
 class BlueprintPanel(QtWidgets.QWidget):
     """The Blueprint window, bound to one city node (open_blueprint binds it; else the selected city node)."""
 
@@ -1669,7 +1838,7 @@ class BlueprintPanel(QtWidgets.QWidget):
             L["bounds"] = (-g, -g, g, g)
         if self.tool is not None:
             self.tool.decorate(L)
-        grid = self.steps.current() == "boundary" or isinstance(self.tool, RoadTool) and self.tool.snap.isChecked()
+        grid = self.steps.current() == "boundary" or isinstance(self.tool, LineTool) and self.tool.snap.isChecked()
         cols = self.colours()
         self.map.set_layers(L, cols, cell_grid=grid)
         self.draw_legend(L, cols)

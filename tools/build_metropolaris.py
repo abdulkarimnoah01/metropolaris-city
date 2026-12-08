@@ -1,4 +1,4 @@
-"""Build otls/metropolaris_city_1.35.hda from src/, plus the demo HIP and published USD. Run with hython.
+"""Build otls/metropolaris_city_1.36.hda from src/, plus the demo HIP and published USD. Run with hython.
 
     hython tools/build_metropolaris.py
 """
@@ -17,8 +17,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))).replace("\\",
 # otls/ beside the HIP: Houdini scans $HIP/otls on load, so the project folder can move
 # METROPOLARIS_OTLS_DIR builds into another folder (e.g. otls/h20.5 with an older Houdini) and skips the demo files
 OTLS = os.environ.get("METROPOLARIS_OTLS_DIR", "").replace("\\", "/") or ROOT + "/otls"
-HDA = OTLS + "/metropolaris_city_1.35.hda"
-ATMO_LAYER = "metropolaris::atmolayer::1.35"  # stored in HDA beside the city
+HDA = OTLS + "/metropolaris_city_1.36.hda"
+ATMO_LAYER = "metropolaris::atmolayer::1.36"  # stored in HDA beside the city
 HIP = ROOT + "/metropolaris_demo_v003.hip"
 PY = hou.scriptLanguage.Python
 
@@ -93,7 +93,7 @@ _ia_info.setDefaultExpression(("hou.pwd().hdaModule().authored_info(hou.pwd())",
 _ia_info.setDefaultExpressionLanguage((PY,))
 _ia_info.setConditional(hou.parmCondType.DisableWhen, "{ tile_size >= 0 }")  # always: read only
 m_IA_MODES = ("inspect", "zone", "height", "demolish", "lock", "road", "density", "district", "regen", "stamp",
-              "override", "edit", "emitter")  # src/city_state.py MODES without RETIRED (1.26: style, sculpt)
+              "override", "edit", "emitter", "rail")  # src/city_state.py MODES without RETIRED (1.26: style, sculpt)
 ED_APPLY = "hou.phm().edit_apply(kwargs['node'])"  # 1.26 Edit Building: a field changed
 _rules_loaded = txt("rules_loaded", "Loaded", "", "Read only. The preset or rules file applied last, and its version.")
 _rules_loaded.setConditional(hou.parmCondType.DisableWhen, "{ tile_size >= 0 }")  # always: read only
@@ -323,6 +323,16 @@ VIEW = (
                                 "models sharing a prototype; hidden instances are dropped. Karma and Hydra pay per instancer and "
                                 "per prototype slot: Manhattan loads in seconds instead of minutes. Off keeps one instancer per "
                                 "tile, which the tile-by-tile loading and Hero edits of old scenes expect."),
+    hou.ToggleParmTemplate("aov_ids", "ID AOVs", default_value=True,
+                           help="Tags every instance with four integer primvars Karma writes as AOVs (render/ids.$F4.exr, set up in "
+                                "the render settings): mp_building (1 + the building's row, 0 = not a building), mp_district (1 + "
+                                "the district's place in the zone list), mp_category (the Asset Library category: the districts, "
+                                "Street Dressing, Other) and mp_type (tower, office, block, house, factory, barn, tree, car, person, "
+                                "bench, bin, hydrant, light, props). A Blueprint publish writes the legend as aov_legend.json."),
+    hou.ToggleParmTemplate("aov_light", "Lighting AOVs", default_value=True,
+                           help="Adds the lighting planes to the render product (render/city.$F4.exr, with the ID AOVs): diffuse and specular "
+                                "direct and indirect, transmission, emission (the lit windows), sun and sky light groups (they add up to the "
+                                "beauty), and the albedo, depth, N and P data planes. Karma CPU and XPU."),
     hou.SeparatorParmTemplate("sep_disp"),
     menu("display", "Display", ("instances", "points", "boxes", "spheres"), ("Instances", "Points Only", "Boxes", "Spheres"),
          "Instances: the normal result. Points Only, Boxes, Spheres: guides under <city>/View that show the layout of every "
@@ -422,7 +432,7 @@ BLUEPRINT = folder("Blueprint",  # 1.21: guided city creation, the first tab
                "Start an empty Blueprint city: Plan = Blueprint, no boundary yet, step Boundary. Asks first when the "
                "node already has authored data."),
     menu("bp_stage", "Step", m.BLUEPRINT_STEPS, ("1 Boundary", "2 Fill", "3 Districts", "4 Roads", "5 Lakes & Parks", "6 Cameras",
-                                                 "7 Dress", "8 Lookdev", "9 Publish"),  # 1.27: four steps retired
+                                                 "7 Dress", "8 Lookdev", "9 Publish", "10 Demolish"),  # 1.27: four steps retired
          "The step the Blueprint window shows: make the city outline, fill it with buildings, colour them by district, draw "
          "roads, lakes and parks."),
     *[hide_when(t_, "{ plan_source != blueprint }") for t_ in (
@@ -693,7 +703,7 @@ ptg = hou.ParmTemplateGroup((
            off_unless(flt("window_occupancy", "Window Occupancy", .5, 0, 1, "Share of windows lit at night (Facades on), or of "
                           "window bands present (Facades off)."), "{ look_on == 0 }")),
     folder("Atmosphere", *ATMOSPHERE),  # 1.28: read by the atmosphere node only (m.atmo_only), never by generate
-    folder("Rules",  # 1.18 rule presets
+    hidden(folder("Rules",  # 1.18 rule presets; 1.36: retired (the tab is hidden; the parameters stay for old scenes and tools)
            menu("rules_preset", "Preset", tuple(m.RULE_PRESETS), tuple(n.replace("_", " ").title() for n in m.RULE_PRESETS),
                 "A built-in rule preset: Defaults (the node's defaults), Downtown (large core, tall commercial blocks), "
                 "Garden Suburb (wide suburban ring, low homes, many trees), Haussmann (Paris region, no towers)."),
@@ -716,12 +726,21 @@ ptg = hou.ParmTemplateGroup((
                "h ([low, high] metres; with \"rel\": true shares of Max Height), fam (building types: block, setback, tower, "
                "house, factory, barn), trees ([min, max] on empty lots). Example: "
                "{\"commercial\": {\"h\": [30, 60], \"fam\": [\"tower\"]}, \"suburban\": {\"keep\": 0.9}}",
-               tags={"editor": "1", "editorlines": "3-10"})),
+               tags={"editor": "1", "editorlines": "3-10"}))),
     folder("Dressing",
            hou.ToggleParmTemplate("lay_roads", "Sidewalks & Markings", default_value=True,
                                   help="Curbed sidewalks trimmed at junctions, and the street paint (lane lines, stop lines, crosswalks, "
                                        "arrows) drawn by the road material."),
            flt("road_wear", "Paint Wear", .25, 0, 1, "How worn the street paint is: 0 is fresh, 1 is mostly faded and cracked."),
+           hou.ToggleParmTemplate("view_paint", "Viewport Paint", default_value=True,
+                                  help="Houdini's viewport (GL, VK, Storm) cannot draw the MaterialX street paint: this adds flat stripes "
+                                       "(lane dashes, centre and edge lines, stop lines, crosswalks) that only the viewport draws (proxy "
+                                       "purpose; Karma and husk never see them and paint with the road material). Off: no stripes."),
+           hou.ToggleParmTemplate("lay_rails", "Railways", default_value=True,
+                                  help="A railway (a plan's rail line, or one drawn as a Railway in the Blueprint or the Road tool) is a ballast bed with two "
+                                       "rails and sleepers. Off: a flat grey strip. The rails and the bed are light; the sleepers are one instancer per tile "
+                                       "and, with a Detail Camera, only exist near it."),
+           flt("rail_spacing", "Sleeper Spacing", .6, .3, 2, "Metres between sleepers (60 cm is a main line; wider is lighter)."),
            hou.ToggleParmTemplate("lay_lights", "Street Lights", default_value=True, help="Poles along both curbs, staggered; lit at night."),
            flt("light_spacing", "Light Spacing", 35, 10, 120, "Metres between street lights on one side (doubled in farmland)."),
            hou.ToggleParmTemplate("lay_furniture", "Street Furniture", default_value=True, help="Hydrants, bins, benches; kit props when a library is set."),
@@ -765,8 +784,8 @@ ptg = hou.ParmTemplateGroup((
            hide_label(hou.LabelParmTemplate("ia_label", "", column_labels=("Press Enter in the viewport; the HUD lists the keys.",))),
            menu("ia_mode", "Tool", m_IA_MODES, ("Inspect", "Zone Paint", "Height Paint", "Demolish", "Lock", "Road Draw",
                                                 "Density Paint", "District Paint", "Regional Regenerate", "Building Stamp",
-                                                "Override", "Edit Building", "Emitter"),
-                "The tool of the viewport Interactive Mode (Q, Z, H, X, L, R, D, N, G, B, O, E, M while it is active)."),
+                                                "Override", "Edit Building", "Emitter", "Railway"),
+                "The tool of the viewport Interactive Mode (the HUD lists the keys, Q W E R T Y U I O P A S D F in its order, while it is active)."),
            hide_unless(flt("ia_radius", "Brush Radius", 40, 1, 500, "Radius in metres of the Zone, Height, Density and Regenerate "
                            "brushes (Shift + mousewheel)."),
                        "zone", "height", "density", "regen"),
@@ -786,6 +805,35 @@ ptg = hou.ParmTemplateGroup((
            hide_unless(flt("ia_snap", "Snap Distance", 10, 0, 100, "Road Draw: a click this close to a street "
                            "end or junction lands on it, else this close to a street lands on the street (a T-junction). 0: no "
                            "snapping."), "road"),
+           hide_unless(menu("ia_road_type", "Draw", ("road", "bridge", "interchange", "shore", "rail"),
+                            ("Road", "Bridge", "Interchange", "Shore", "Railway"),
+                            "What the Road tool draws (1.36): a road of the Road Class; a bridge (the deck climbs at 6 % from both "
+                            "ends to Height, on pillars); a multi-level interchange (a click places it, drag to turn it); a shore "
+                            "(a coast with a sand beach and the sea on one side, or all round); 1.37: a railway (a ballast bed 4.4 m wide "
+                            "with two rails and sleepers)."), "road"),
+           hide_when(menu("ia_road_mode", "Line Mode", ("points", "freehand", "bezier"), ("Points", "Freehand", "Bezier"),
+                          "How a road, bridge or shore is drawn (1.36): Points (click, Enter finishes), Freehand (drag a stroke; it "
+                          "is simplified and smoothed) or Bezier (click an anchor, drag to pull its handle, Enter finishes)."),
+                     "{ ia_mode != road ia_mode != rail } { ia_mode == road ia_road_type == interchange }"),
+           hide_unless(hou.ToggleParmTemplate("ia_grid_snap", "Grid Snap", default_value=False,
+                                              help="Snap each point to the cell grid of the Blueprint boundary (100 m by default), "
+                                                   "for roads, bridges, shores and railways."), "road", "rail"),
+           hide_when(flt("ia_rail_w", "Bed Width", 4.4, 3, 12, "Metres across the ballast bed of the railway the Railway tool (or the Road tool's "
+                         "Railway type) draws; the two rails run 1.435 m apart in the middle of it."),
+                     "{ ia_mode != road ia_mode != rail } { ia_mode == road ia_road_type != rail }"),
+           hide_when(flt("ia_road_h", "Height", 9, 4, 12, "Metres a bridge deck, or an interchange's upper highway, stands above the "
+                         "ground."), "{ ia_mode != road } { ia_road_type != bridge ia_road_type != interchange }"),
+           hide_when(menu("ia_ikind", "Interchange", ("cloverleaf", "stack"), ("Cloverleaf", "Stack"),
+                          "Cloverleaf: four loops from the upper highway down to the lower. Stack: four short diagonal ramps."),
+                     "{ ia_mode != road } { ia_road_type != interchange }"),
+           hide_when(menu("ia_shore_side", "Water Side", ("right", "left"), ("Right", "Left"),
+                          "The side of the coast line the sea lies on, looking along the way you draw it."),
+                     "{ ia_mode != road } { ia_road_type != shore } { ia_shore_island == 1 }"),
+           hide_when(hou.ToggleParmTemplate("ia_shore_island", "Island", default_value=False,
+                                            help="Close the line into a ring: the sea lies all round it, outside."),
+                     "{ ia_mode != road } { ia_road_type != shore }"),
+           hide_when(flt("ia_shore_beach", "Beach", 30, 0, 200, "Metres of sand on the land side of a shore."),
+                     "{ ia_mode != road } { ia_road_type != shore }"),
            hide_unless(group("g_stamp", "Building Stamp",
                              menu("ia_stamp_src", "Stamp Source", ("procedural", "model"), ("Procedural Building", "USD Model"),
                                   "Building Stamp: a procedural building of the type below, or a USD model (a Building HDA "
@@ -1025,7 +1073,7 @@ out = sub.node("output0") or sub.createNode("output", "output0")
 out.setInput(0, over)
 sub.layoutChildren()
 
-node = sub.createDigitalAsset(name="metropolaris::city::1.35", hda_file_name=HDA, description="Metropolaris",
+node = sub.createDigitalAsset(name="metropolaris::city::1.36", hda_file_name=HDA, description="Metropolaris",
                               min_num_inputs=0, max_num_inputs=1, ignore_external_references=True, create_backup=False)
 d = node.type().definition()
 d.setParmTemplateGroup(ptg)

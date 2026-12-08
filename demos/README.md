@@ -11,6 +11,10 @@ Scenes write their caches to `demos/cache/`, which git ignores.
 | `metropolaris_blueprint.hip` | a master plan on the Blueprint map: cells, areas, a custom shape, districts, roads, a lake, parks, building edits, cameras |
 | `metropolaris_blueprint_expanded.hip` | 1.34: a converted grid city with an area added beside it, a cut taking a block and its streets, a Bezier highway, Blueprint Blue style |
 | `metropolaris_markings.hip` | 1.35: textured streets, lane lines, stop lines, crosswalks and arrows painted by the road material, no marking geometry |
+| `metropolaris_shores.hip` | 1.36: a Blueprint city with a sand-beach shore on its south side, a stack interchange, a 9 m bridge and a few Demolish edits |
+| `metropolaris_rails.hip` | 1.36: Railway roads (ballast bed, rails, sleepers): a double-track main line and a branch |
+| `metropolaris_publish.hip` | 1.36: a city with Building Bank buildings, published (relative paths, proxies and full models) and rendered with ID AOVs and Cryptomatte |
+| `metropolaris_aov.hip` | 1.36: lighting AOVs, ID AOVs and Cryptomatte at dusk, with Karma Render Settings and a USD Render ROP so the Karma viewport lists every plane |
 | `metropolaris_build.hip` | the Blueprint's Build stage: palettes, populate, art direction, dressing |
 | `metropolaris_waterfront.hip` | a waterfront block with a pinned shop at dusk, ready to publish, widen the avenue and republish |
 | `metropolaris_atmosphere.hip` | industrial smog at dusk, an animated shot |
