@@ -1,0 +1,133 @@
+usd,asset,category,tags,labels
+KIT/Manhattan/KB3D_MIM_ApartmentBuilding_A.usdc,ApartmentBuilding_A,Residential,residential,apartment;pre-war;brick
+KIT/Manhattan/KB3D_MIM_ApartmentBuilding_B.usdc,ApartmentBuilding_B,Residential,residential,apartment;pre-war;brick
+KIT/Manhattan/KB3D_MIM_BroadwayTheater_A.usdc,BroadwayTheater_A,Commercial,commercial,theater;times square
+KIT/Manhattan/KB3D_MIM_CentralTrainStation_A.usdc,CentralTrainStation_A,Landmark,landmark,train station;beaux arts
+KIT/Manhattan/KB3D_MIM_CulturalCenter_A.usdc,CulturalCenter_A,Landmark,landmark,cultural center
+KIT/Manhattan/KB3D_MIM_Embassy_A.usdc,Embassy_A,Residential,residential,townhouse;brownstone
+KIT/Manhattan/KB3D_MIM_FinancialBuilding_A.usdc,FinancialBuilding_A,Commercial,commercial,office block;art deco
+KIT/Manhattan/KB3D_MIM_HistoryMuseum_A.usdc,HistoryMuseum_A,Landmark,landmark,museum
+KIT/Manhattan/KB3D_MIM_HotelTower_A.usdc,HotelTower_A,Skyscraper,skyscraper,tower;art deco;hotel
+KIT/Manhattan/KB3D_MIM_MediaCompanyTower_A.usdc,MediaCompanyTower_A,Skyscraper,skyscraper,tower;glass
+KIT/Manhattan/KB3D_MIM_MultimediaBuilding_A.usdc,MultimediaBuilding_A,Commercial,commercial,shop;billboards
+KIT/Manhattan/KB3D_MIM_OfficeBuilding_A.usdc,OfficeBuilding_A,Commercial,commercial,office block;pre-war
+KIT/Manhattan/KB3D_MIM_OfficeBuilding_B.usdc,OfficeBuilding_B,Skyscraper,skyscraper,tower;art deco;office tower
+KIT/Manhattan/KB3D_MIM_OfficeBuilding_C.usdc,OfficeBuilding_C,Skyscraper,skyscraper,tower;art deco;office tower
+KIT/Manhattan/KB3D_MIM_OfficePlaza_A.usdc,OfficePlaza_A,Commercial,commercial,office block;pre-war
+KIT/Manhattan/KB3D_MIM_OfficeTower_A.usdc,OfficeTower_A,Skyscraper,skyscraper,tower;office tower
+KIT/Manhattan/KB3D_MIM_OfficeTower_B.usdc,OfficeTower_B,Commercial,commercial,office block;glass
+KIT/Manhattan/KB3D_MIM_OfficeTower_C.usdc,OfficeTower_C,Skyscraper,skyscraper,tower;office tower;art deco
+KIT/Manhattan/KB3D_MIM_Opera_A.usdc,Opera_A,Landmark,landmark,opera house
+KIT/Manhattan/KB3D_MIM_PerformingArtsCenter_A.usdc,PerformingArtsCenter_A,Landmark,landmark,performing arts
+KIT/Manhattan/KB3D_MIM_ResidentialTower_A.usdc,ResidentialTower_A,Skyscraper,skyscraper,tower;art deco
+KIT/Manhattan/KB3D_MIM_ShoppingCenter_A.usdc,ShoppingCenter_A,Commercial,commercial,shop;department store
+KIT/Manhattan/KB3D_MIM_Skyscraper_A.usdc,Skyscraper_A,Skyscraper,skyscraper,tower;glass
+KIT/Manhattan/KB3D_MIM_Skyscraper_B.usdc,Skyscraper_B,Skyscraper,skyscraper,tower;art deco;spire
+KIT/Manhattan/KB3D_MIM_Skyscraper_C.usdc,Skyscraper_C,Landmark,landmark,empire state building;art deco
+KIT/Manhattan/KB3D_MIM_Skyscraper_D.usdc,Skyscraper_D,Skyscraper,skyscraper,tower;glass
+KIT/Manhattan/KB3D_MIM_Skyscraper_E.usdc,Skyscraper_E,Skyscraper,skyscraper,tower;glass
+KIT/Manhattan/KB3D_MIM_Skyscraper_F.usdc,Skyscraper_F,Skyscraper,skyscraper,tower;glass
+KIT/Manhattan/KB3D_MIM_SportsArena_A.usdc,SportsArena_A,Landmark,landmark,arena
+KIT/Manhattan/KB3D_MIM_UpscaleHotel_A.usdc,UpscaleHotel_A,Residential,residential,hotel;pre-war;brick
+KIT/Manhattan/KB3D_MIM_ACunit_A.usdc,ACunit_A,Rooftop,rooftop,ac unit
+KIT/Manhattan/KB3D_MIM_ACunit_B.usdc,ACunit_B,Rooftop,rooftop,ac unit
+KIT/Manhattan/KB3D_MIM_ACunit_C.usdc,ACunit_C,Rooftop,rooftop,ac unit
+KIT/Manhattan/KB3D_MIM_ACunit_D.usdc,ACunit_D,Rooftop,rooftop,ac unit
+KIT/Manhattan/KB3D_MIM_ACunit_E.usdc,ACunit_E,Rooftop,rooftop,ac unit
+KIT/Manhattan/KB3D_MIM_ACunit_F.usdc,ACunit_F,Rooftop,rooftop,ac unit
+KIT/Manhattan/KB3D_MIM_ACunit_G.usdc,ACunit_G,Rooftop,rooftop,ac unit
+KIT/Manhattan/KB3D_MIM_ACunit_H.usdc,ACunit_H,Rooftop,rooftop,ac unit
+KIT/Manhattan/KB3D_MIM_ACunit_I.usdc,ACunit_I,Rooftop,rooftop,ac unit
+KIT/Manhattan/KB3D_MIM_ACunit_J.usdc,ACunit_J,Rooftop,rooftop,ac unit
+KIT/Manhattan/KB3D_MIM_ACunit_K.usdc,ACunit_K,Rooftop,rooftop,ac unit
+KIT/Manhattan/KB3D_MIM_ACunit_L.usdc,ACunit_L,Rooftop,rooftop,ac unit
+KIT/Manhattan/KB3D_MIM_ACunit_M.usdc,ACunit_M,Rooftop,rooftop,ac unit
+KIT/Manhattan/KB3D_MIM_Antenna_A.usdc,Antenna_A,Rooftop,rooftop,antenna
+KIT/Manhattan/KB3D_MIM_Antenna_B.usdc,Antenna_B,Rooftop,rooftop,antenna
+KIT/Manhattan/KB3D_MIM_Antenna_C.usdc,Antenna_C,Rooftop,rooftop,antenna
+KIT/Manhattan/KB3D_MIM_Antenna_D.usdc,Antenna_D,Rooftop,rooftop,antenna
+KIT/Manhattan/KB3D_MIM_Antenna_E.usdc,Antenna_E,Rooftop,rooftop,antenna
+KIT/Manhattan/KB3D_MIM_Antenna_F.usdc,Antenna_F,Rooftop,rooftop,antenna
+KIT/Manhattan/KB3D_MIM_Antenna_G.usdc,Antenna_G,Rooftop,rooftop,antenna
+KIT/Manhattan/KB3D_MIM_Antenna_H.usdc,Antenna_H,Rooftop,rooftop,antenna
+KIT/Manhattan/KB3D_MIM_Chimney_A.usdc,Chimney_A,Rooftop,rooftop,chimney
+KIT/Manhattan/KB3D_MIM_RoofMaintenanceDoor_A.usdc,RoofMaintenanceDoor_A,Rooftop,rooftop,roof door
+KIT/Manhattan/KB3D_MIM_RooftopEntrance_A.usdc,RooftopEntrance_A,Rooftop,rooftop,roof door
+KIT/Manhattan/KB3D_MIM_RooftopEntrance_B.usdc,RooftopEntrance_B,Rooftop,rooftop,roof door
+KIT/Manhattan/KB3D_MIM_RooftopEntrance_C.usdc,RooftopEntrance_C,Rooftop,rooftop,roof door
+KIT/Manhattan/KB3D_MIM_RooftopWindow_A.usdc,RooftopWindow_A,Rooftop,rooftop,skylight
+KIT/Manhattan/KB3D_MIM_RooftopWindow_B.usdc,RooftopWindow_B,Rooftop,rooftop,skylight
+KIT/Manhattan/KB3D_MIM_RooftopWindow_C.usdc,RooftopWindow_C,Rooftop,rooftop,skylight
+KIT/Manhattan/KB3D_MIM_VentChimney_A.usdc,VentChimney_A,Rooftop,rooftop,vent
+KIT/Manhattan/KB3D_MIM_VentChimney_B.usdc,VentChimney_B,Rooftop,rooftop,vent
+KIT/Manhattan/KB3D_MIM_Vent_A.usdc,Vent_A,Rooftop,rooftop,vent
+KIT/Manhattan/KB3D_MIM_WaterTower_A.usdc,WaterTower_A,Rooftop,rooftop,water tower
+KIT/Manhattan/KB3D_MIM_Billboard_A.usdc,Billboard_A,Signage,signage,billboard
+KIT/Manhattan/KB3D_MIM_Billboard_B.usdc,Billboard_B,Signage,signage,billboard
+KIT/Manhattan/KB3D_MIM_Billboard_C.usdc,Billboard_C,Signage,signage,billboard
+KIT/Manhattan/KB3D_MIM_Billboard_D.usdc,Billboard_D,Signage,signage,billboard
+KIT/Manhattan/KB3D_MIM_Billboard_E.usdc,Billboard_E,Signage,signage,billboard
+KIT/Manhattan/KB3D_MIM_Billboard_F.usdc,Billboard_F,Signage,signage,billboard
+KIT/Manhattan/KB3D_MIM_Billboard_G.usdc,Billboard_G,Signage,signage,billboard
+KIT/Manhattan/KB3D_MIM_Billboard_H.usdc,Billboard_H,Signage,signage,billboard
+KIT/Manhattan/KB3D_MIM_Billboard_I.usdc,Billboard_I,Signage,signage,billboard
+KIT/Manhattan/KB3D_MIM_Billboard_J.usdc,Billboard_J,Signage,signage,billboard
+KIT/Manhattan/KB3D_MIM_Billboard_K.usdc,Billboard_K,Signage,signage,billboard
+KIT/Manhattan/KB3D_MIM_Billboard_L.usdc,Billboard_L,Signage,signage,billboard
+KIT/Manhattan/KB3D_MIM_FireStairs_A.usdc,FireStairs_A,Infrastructure,infrastructure,fire escape
+KIT/Manhattan/KB3D_MIM_Fusebox_A.usdc,Fusebox_A,Infrastructure,infrastructure,fuse box
+KIT/Manhattan/KB3D_MIM_Fusebox_B.usdc,Fusebox_B,Infrastructure,infrastructure,fuse box
+KIT/Manhattan/KB3D_MIM_Fusebox_C.usdc,Fusebox_C,Infrastructure,infrastructure,fuse box
+KIT/Manhattan/KB3D_MIM_Fusebox_D.usdc,Fusebox_D,Infrastructure,infrastructure,fuse box
+KIT/Manhattan/KB3D_MIM_Ladder_A.usdc,Ladder_A,Infrastructure,infrastructure,ladder
+KIT/Manhattan/KB3D_MIM_Ladder_B.usdc,Ladder_B,Infrastructure,infrastructure,ladder
+KIT/Manhattan/KB3D_MIM_Wires_A.usdc,Wires_A,Infrastructure,infrastructure,wires
+KIT/Manhattan/KB3D_MIM_Wires_B.usdc,Wires_B,Infrastructure,infrastructure,wires
+KIT/Manhattan/KB3D_MIM_Wires_C.usdc,Wires_C,Infrastructure,infrastructure,wires
+KIT/Manhattan/KB3D_MIM_Flag_A.usdc,Flag_A,Facade Detail,facade,flag
+KIT/Manhattan/KB3D_MIM_Flag_B.usdc,Flag_B,Facade Detail,facade,flag
+KIT/Manhattan/KB3D_MIM_Flag_C.usdc,Flag_C,Facade Detail,facade,flag
+KIT/Manhattan/KB3D_MIM_Flag_D.usdc,Flag_D,Facade Detail,facade,flag
+KIT/Manhattan/KB3D_MIM_Flag_E.usdc,Flag_E,Facade Detail,facade,flag
+KIT/Manhattan/KB3D_MIM_Flag_F.usdc,Flag_F,Facade Detail,facade,flag
+KIT/Manhattan/KB3D_MIM_Flag_G.usdc,Flag_G,Facade Detail,facade,flag
+KIT/Manhattan/KB3D_MIM_Lamp_A.usdc,Lamp_A,Facade Detail,facade,wall lamp
+KIT/Manhattan/KB3D_MIM_Lamp_B.usdc,Lamp_B,Facade Detail,facade,wall lamp
+KIT/Manhattan/KB3D_MIM_Lamp_C.usdc,Lamp_C,Facade Detail,facade,wall lamp
+KIT/Manhattan/KB3D_MIM_Ornament_A.usdc,Ornament_A,Facade Detail,facade,ornament
+../buildings/manhattan/mh_com_00.usd,mh_com_00,Commercial,commercial,generated;pre-war
+../buildings/manhattan/mh_com_01.usd,mh_com_01,Commercial,commercial,generated;pre-war
+../buildings/manhattan/mh_com_02.usd,mh_com_02,Commercial,commercial,generated;pre-war
+../buildings/manhattan/mh_com_03.usd,mh_com_03,Commercial,commercial,generated;pre-war
+../buildings/manhattan/mh_com_04.usd,mh_com_04,Commercial,commercial,generated;pre-war
+../buildings/manhattan/mh_com_05.usd,mh_com_05,Commercial,commercial,generated;pre-war
+../buildings/manhattan/mh_com_06.usd,mh_com_06,Commercial,commercial,generated;pre-war
+../buildings/manhattan/mh_com_07.usd,mh_com_07,Commercial,commercial,generated;pre-war
+../buildings/manhattan/mh_com_08.usd,mh_com_08,Commercial,commercial,generated;pre-war
+../buildings/manhattan/mh_com_09.usd,mh_com_09,Commercial,commercial,generated;pre-war
+../buildings/manhattan/mh_com_10.usd,mh_com_10,Commercial,commercial,generated;pre-war
+../buildings/manhattan/mh_com_11.usd,mh_com_11,Commercial,commercial,generated;pre-war
+../buildings/manhattan/mh_com_12.usd,mh_com_12,Commercial,commercial,generated;pre-war
+../buildings/manhattan/mh_com_13.usd,mh_com_13,Commercial,commercial,generated;pre-war
+../buildings/manhattan/mh_com_14.usd,mh_com_14,Commercial,commercial,generated;pre-war
+../buildings/manhattan/mh_com_15.usd,mh_com_15,Commercial,commercial,generated;pre-war
+../buildings/manhattan/mh_res_00.usd,mh_res_00,Residential,residential,generated;pre-war
+../buildings/manhattan/mh_res_01.usd,mh_res_01,Residential,residential,generated;pre-war
+../buildings/manhattan/mh_res_02.usd,mh_res_02,Residential,residential,generated;pre-war
+../buildings/manhattan/mh_res_03.usd,mh_res_03,Residential,residential,generated;pre-war
+../buildings/manhattan/mh_res_04.usd,mh_res_04,Residential,residential,generated;pre-war
+../buildings/manhattan/mh_res_05.usd,mh_res_05,Residential,residential,generated;pre-war
+../buildings/manhattan/mh_res_06.usd,mh_res_06,Residential,residential,generated;pre-war
+../buildings/manhattan/mh_res_07.usd,mh_res_07,Residential,residential,generated;pre-war
+../buildings/manhattan/mh_res_08.usd,mh_res_08,Residential,residential,generated;pre-war
+../buildings/manhattan/mh_res_09.usd,mh_res_09,Residential,residential,generated;pre-war
+../buildings/manhattan/mh_res_10.usd,mh_res_10,Residential,residential,generated;pre-war
+../buildings/manhattan/mh_res_11.usd,mh_res_11,Residential,residential,generated;pre-war
+../buildings/manhattan/mh_res_12.usd,mh_res_12,Residential,residential,generated;pre-war
+../buildings/manhattan/mh_res_13.usd,mh_res_13,Residential,residential,generated;pre-war
+../buildings/manhattan/mh_res_14.usd,mh_res_14,Residential,residential,generated;pre-war
+../buildings/manhattan/mh_res_15.usd,mh_res_15,Residential,residential,generated;pre-war
+../buildings/manhattan/mh_res_16.usd,mh_res_16,Residential,residential,generated;pre-war
+../buildings/manhattan/mh_res_17.usd,mh_res_17,Residential,residential,generated;pre-war
+../buildings/manhattan/mh_res_18.usd,mh_res_18,Residential,residential,generated;pre-war
+../buildings/manhattan/mh_res_19.usd,mh_res_19,Residential,residential,generated;pre-war

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The Metropolaris menu of an installed copy (the package puts this folder on HOUDINI_PATH). Both items run
+     src/hda_update.py of the installed version, so they work for scenes saved with any Metropolaris version. -->
+<mainMenu>
+  <menuBar>
+    <subMenu id="metropolaris_menu">
+      <label>Metropolaris</label>
+      <scriptItem id="metropolaris_update">
+        <label>Check for Updates...</label>
+        <scriptCode><![CDATA[import os
+path = os.path.join(os.environ["METROPOLARIS"], "src", "hda_update.py")
+ns = {}
+exec(compile(open(path, encoding="utf-8").read(), path, "exec"), ns)
+ns["run"]()]]></scriptCode>
+      </scriptItem>
+      <scriptItem id="metropolaris_upgrade_scene">
+        <label>Move Scene Nodes to the Newest Version...</label>
+        <scriptCode><![CDATA[import os
+import hou
+path = os.path.join(os.environ["METROPOLARIS"], "src", "hda_update.py")
+ns = {}
+exec(compile(open(path, encoding="utf-8").read(), path, "exec"), ns)
+moved = ns["upgrade_scene"]()
+hou.ui.displayMessage("Moved %d node(s)." % len(moved) if moved else "Every Metropolaris node is on the newest version.",
+                      title="Metropolaris")]]></scriptCode>
+      </scriptItem>
+    </subMenu>
+  </menuBar>
+</mainMenu>

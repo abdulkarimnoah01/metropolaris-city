@@ -1,0 +1,192 @@
+{
+ "type": "FeatureCollection",
+ "metropolaris": {
+  "crs": "EPSG:4326",
+  "origin": [
+   135.5,
+   34.668
+  ],
+  "vertical_datum": "none (2D)",
+  "dataset": "Metropolaris synthetic district fixture",
+  "date": "2026-11-17",
+  "attribution": "Invented for testing; not a real place",
+  "license": "CC0-1.0",
+  "coverage": "about 500 m x 250 m east/north of the origin"
+ },
+ "features": [
+  {
+   "type": "Feature",
+   "id": "way/1001",
+   "properties": {
+    "building": "yes",
+    "height": 38,
+    "name": "L Block"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       135.50032731,
+       34.66935215
+      ],
+      [
+       135.50103649,
+       34.66935215
+      ],
+      [
+       135.50103649,
+       34.66957751
+      ],
+      [
+       135.50065463,
+       34.66957751
+      ],
+      [
+       135.50065463,
+       34.66993808
+      ],
+      [
+       135.50032731,
+       34.66993808
+      ],
+      [
+       135.50032731,
+       34.66935215
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "way/1002",
+   "properties": {
+    "building": "yes",
+    "building:levels": 12
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       135.50447328,
+       34.66935215
+      ],
+      [
+       135.50507335,
+       34.66930708
+      ],
+      [
+       135.50529156,
+       34.66966765
+      ],
+      [
+       135.5049097,
+       34.67002822
+      ],
+      [
+       135.50441873,
+       34.66980287
+      ],
+      [
+       135.50447328,
+       34.66935215
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "way/1003",
+   "properties": {
+    "building": "yes"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       135.50447328,
+       34.66855889
+      ],
+      [
+       135.50512791,
+       34.66852283
+      ],
+      [
+       135.50523701,
+       34.66890143
+      ],
+      [
+       135.50452783,
+       34.6689465
+      ],
+      [
+       135.50447328,
+       34.66855889
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "way/2001",
+   "properties": {
+    "natural": "water",
+    "name": "South Canal"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       135.50152746,
+       34.66818029
+      ],
+      [
+       135.50392776,
+       34.6682524
+      ],
+      [
+       135.50392776,
+       34.66843269
+      ],
+      [
+       135.50152746,
+       34.66836057
+      ],
+      [
+       135.50152746,
+       34.66818029
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "way/3001",
+   "properties": {
+    "highway": "service",
+    "name": "裏通り",
+    "name:en": "Back Lane"
+   },
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      135.50414597,
+      34.66840564
+     ],
+     [
+      135.50534611,
+      34.66840564
+     ]
+    ]
+   }
+  }
+ ]
+}

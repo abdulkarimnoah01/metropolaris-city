@@ -1,0 +1,1425 @@
+# Metropolaris Interactive Mode (1.14): the Python Viewer State of metropolaris::city, embedded as the ViewerStateModule
+# section (the pattern of Arraytron Stamp, without depending on it). Select the city node, then press Enter in the viewport.
+#   Q Inspect    hover a building: its ID, zone, family, height and tile in the HUD; click selects it
+#   Z Zone Paint LMB drag paints the zone (1-7 chooses it); Ctrl drag erases back to the procedural zone
+#   H Height     LMB drag raises, Ctrl drag lowers, Shift drag resets the height factor of the cells under the brush
+#   X Demolish   LMB click or drag over buildings demolishes them; on a demolished footprint it restores them
+#   L Lock       LMB click or drag locks buildings (zone, height and family stay as they are); on a locked one it unlocks
+#   R Road Draw  LMB adds points (snapping to street points and streets, Shift: 15 degree angles), Enter builds the road,
+#                Backspace removes the last point, Ctrl click deletes a street (1.15). Crossings become junctions.
+#   D Density    LMB drag raises, Ctrl drag lowers, Shift drag resets the share of lots built under the brush (1.16)
+#   N District Paint  LMB click or drag picks buildings (Pick: each building, or its whole street block); the zone cells under
+#                them take the Paint Zone (Districts tab, 1-7); Ctrl clears them again (1.31, was District Draw)
+#   G Regenerate LMB click or drag gives the cells under the brush a new variation: their buildings are drawn again;
+#                Ctrl drag goes back to the original ones (1.16)
+#   B Stamp      a ghost of the building follows the mouse (turned to face the nearest street when Align To Street is
+#                on; red where it would collide); LMB places it, Ctrl LMB deletes a stamped building, Ctrl / Shift
+#                mousewheel rotates / scales (1.17)
+#   A Style      LMB drag paints the architectural style (1-5 chooses it: walls, facades, roofs, rooftop, weathering);
+#                Ctrl drag erases back to the node's Region (1.17)
+#   O Override   LMB click or drag gives buildings the Override height, type and style; Ctrl click or drag clears their
+#                overrides; Shift click copies a building's values into the Override parameters (1.18)
+#   T Sculpt     LMB drag raises, lowers, flattens (to the height where the stroke starts), smooths or terraces the
+#                ground (1-5 chooses); Ctrl swaps raise and lower, Shift drag resets to the generated terrain (1.19)
+# Shift / Ctrl + mousewheel (or [ ] and - =): brush radius / strength. Esc cancels a stroke. Each stroke or click writes the
+# Authored City Data parameter once, as one undo step (Ctrl+Z). The brushes paint on the ground plane y = 0.
+# Deploy Asset (1.32): drag an asset from the Asset Library panel onto a building in the viewport (any tool). The building
+# under the mouse gets a green box while you drag; the drop replaces it with the asset (Ctrl+Z undoes it).
+import glob
+import hou
+import numpy as np
+import os
+import random
+import traceback
+
+try:
+    from PySide6 import QtCore, QtWidgets
+except ImportError:
+    try:
+        from PySide2 import QtCore, QtWidgets  # Houdini 20.5
+    except ImportError:
+        QtCore = QtWidgets = None
+
+STATE_NAME = "metropolaris_city"  # replaced by the HDA's DefaultState (one name per version) in createViewerStateTemplate
+STRICT = False  # the tests set it: errors are raised instead of shown in the viewer
+MODES = ("inspect", "zone", "height", "demolish", "lock", "road", "density", "district", "regen", "stamp", "style",
+         "override", "sculpt", "edit", "emitter")  # append only
+RETIRED = ("style", "sculpt")  # 1.26: off the tool menu and keys; kept in MODES so the code paths and old data stay valid
+LIVE = tuple(md for md in MODES if md not in RETIRED)  # the tools of the menu, the keys and the HUD
+LABELS = {"inspect": "Inspect", "zone": "Zone Paint", "height": "Height Paint", "demolish": "Demolish", "lock": "Lock",
+          "road": "Road Draw", "density": "Density Paint", "district": "District Paint", "regen": "Regional Regenerate",
+          "stamp": "Building Stamp", "style": "Architecture Paint", "override": "Override", "sculpt": "Terrain Sculpt",
+          "edit": "Edit Building", "emitter": "Emitter"}
+KEYS = {"inspect": "q", "zone": "z", "height": "h", "demolish": "x", "lock": "l", "road": "r", "density": "d", "district": "n",
+        "regen": "g", "stamp": "b", "style": "a", "override": "o", "sculpt": "t", "edit": "e", "emitter": "m"}
+HANDLE = "ed_handle"  # 1.26 Edit Building: the xform handle on the selected building
+MODEL_EXT = (".usd", ".usda", ".usdc", ".usdz")
+BRUSH = ("zone", "height", "density", "regen", "style", "sculpt")  # the modes with a brush ring
+# Architecture Paint overlay colours per style (REGIONS presets); a style missing here draws white
+STYLE_COLORS = {"generic": (.75, .75, .78), "manhattan": (.75, .35, .2), "tokyo": (.2, .85, .95), "paris": (.95, .85, .55),
+                "gulf": (1.0, .7, .1)}
+POINTS = ("road",)  # the modes that place points (snapping, Enter, Backspace, Esc)
+HINTS = {"inspect": [("Building details in the HUD", "hover"), ("Select the building", "LMB")],
+         "zone": [("Paint the zone", "LMB drag"), ("Erase back to the procedural zone", "Ctrl LMB drag"), ("Choose the zone", "1 - 7")],
+         "height": [("Raise", "LMB drag"), ("Lower", "Ctrl LMB drag"), ("Reset to the generated height", "Shift LMB drag")],
+         "demolish": [("Demolish (on a footprint: restore)", "LMB click or drag")],
+         "lock": [("Lock (on a locked building: unlock)", "LMB click or drag")],
+         "road": [("Add a point (snaps to streets)", "LMB"), ("Finish the road", "Enter"), ("Remove the last point", "Backspace"),
+                  ("Snap the angle to 15 degrees", "Shift"), ("Delete the street under the mouse", "Ctrl LMB")],
+         "density": [("Build more lots", "LMB drag"), ("Build fewer lots", "Ctrl LMB drag"), ("Reset to the zone's share", "Shift LMB drag")],
+         "district": [("Paint the building or its block", "LMB click or drag"), ("Clear it again", "Ctrl LMB click or drag"),
+                      ("Choose the zone", "1 - 7"), ("Building / Block", "Districts tab")],
+         "regen": [("Regenerate the buildings under the brush", "LMB click or drag"),
+                   ("Back to the original buildings", "Ctrl LMB drag")],
+         "stamp": [("Place the building", "LMB"), ("Delete a stamped building", "Ctrl LMB"),
+                   ("Rotate 15 degrees", "Ctrl mousewheel"), ("Scale", "Shift mousewheel")],
+         "style": [("Paint the architectural style", "LMB drag"), ("Erase back to the Region", "Ctrl LMB drag"),
+                   ("Choose the style", "1 - 5")],
+         "override": [("Give the Override values", "LMB click or drag"), ("Clear the overrides", "Ctrl LMB click or drag"),
+                      ("Copy a building's values", "Shift LMB")],
+         "sculpt": [("Sculpt the ground", "LMB drag"), ("Raise <-> Lower", "Ctrl LMB drag"),
+                    ("Reset to the generated terrain", "Shift LMB drag"), ("Choose the operation", "1 - 5")],
+         "edit": [("Select the building", "LMB"), ("Move, turn, scale it", "handle drag"),
+                  ("Model, Reset, Delete", "Interactive tab")],
+         "emitter": [("Add an emitter on a roof or the ground", "LMB"), ("Select an emitter", "LMB on it"),
+                     ("Move it", "LMB drag"), ("Remove the selected emitter", "Delete")]}
+EMITTER_PICK = 8.0  # 1.28 Emitter: a click this close (m) to an emitter selects it
+EMITTER_COLORS = {"smoke": (.55, .5, .45, 1.0), "steam": (.9, .95, 1.0, 1.0), "fog": (.4, .8, 1.0, 1.0)}
+RING = 48
+MAX_BOXES = 4000  # overlay boxes drawn at most (locked, demolished, stroke)
+BLUE, RED, YELLOW, GREY = (.25, .6, 1.0, 1.0), (1.0, .25, .2, 1.0), (1.0, .85, .1, 1.0), (.8, .8, .8, 1.0)
+ORANGE = (1.0, .55, .1, 1.0)  # overridden buildings (O)
+GREEN = (.3, 1.0, .4, 1.0)  # the building a dragged Library asset would replace
+ASSET_MIME = "application/x-metropolaris-asset"  # the Library panel's drag: the asset files, one per line
+VIEW_WIDGETS = ("RE_Window", "RE_WindowDrawable")  # Houdini's viewport widgets (the window around its GL one too)
+
+
+def guarded(func):
+    """A callback that never breaks the viewer: the error goes to the console and the prompt line (tests re-raise it)."""
+    def run(self, kwargs):
+        try:
+            return func(self, kwargs)
+        except Exception as exc:
+            if STRICT:
+                raise
+            traceback.print_exc()
+            try:
+                self.scene_viewer.setPromptMessage("Metropolaris error: %s" % exc, hou.promptMessageType.Error)
+            except Exception:
+                pass
+            return False
+    run.__name__ = func.__name__
+    return run
+
+
+def key_is(kwargs, key, mode):
+    """True when a key event is the hotkey of `mode` as bound in the Hotkey Editor, or its default key."""
+    try:
+        import viewerstate.utils as su
+        sym = su.hotkeySymbolOrKeyString(kwargs)
+        if sym and hou.hotkeys.isKeyMatch(sym, su.hotkeyContextForState(STATE_NAME, hou.lopNodeTypeCategory()) + "." + mode):
+            return True
+    except Exception:
+        pass
+    return (key or "").lower() == KEYS[mode]
+
+
+def pick_lot(ix, origin, direction):
+    """Row of the building the ray hits first (oriented boxes; a demolished one by its footprint), or None."""
+    if ix is None or not len(ix["ids"]):
+        return None
+    c, t, wd = ix["c"], ix["t"], ix["wd"]
+    px, py, pz = origin[0] - c[:, 0], origin[1] - ix["y0"], origin[2] - c[:, 1]
+    d = np.where(np.abs(direction) < 1e-12, 1e-12, direction)
+    p = np.stack([px * t[:, 0] + pz * t[:, 1], py, -px * t[:, 1] + pz * t[:, 0]], 1)
+    v = np.stack([d[0] * t[:, 0] + d[2] * t[:, 1], np.full(len(c), d[1]), -d[0] * t[:, 1] + d[2] * t[:, 0]], 1)
+    v = np.where(np.abs(v) < 1e-12, 1e-12, v)
+    hi = np.stack([wd[:, 0] / 2, np.where(ix["gone"], .5, ix["h"]), wd[:, 1] / 2], 1)
+    lo = hi * [-1, 0, -1]
+    t1, t2 = (lo - p) / v, (hi - p) / v
+    near, far = np.minimum(t1, t2).max(1), np.maximum(t1, t2).min(1)
+    ok = (near <= far) & (far >= 0)
+    if not ok.any():
+        return None
+    near = np.where(ok, np.maximum(near, 0), np.inf)
+    return int(np.argmin(near))
+
+
+def view_ray(vp, x, y, base):
+    """World ray (origin, unit direction) through pixel (x, y) (origin bottom left) of the perspective viewport `vp`, found
+    from mapToScreen of 8 points around `base` (a direct linear transform): GeometryViewport.mapToWorld gives no usable ray
+    in a Solaris viewport. shortcut: perspective only (an orthographic view is singular here); upgrade when needed."""
+    b = np.array(tuple(base), np.float64)
+    corners = [(sx, sy, sz) for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]
+    uv = np.array([tuple(vp.mapToScreen(hou.Vector3(*(b + 20.0 * np.array(c)))))[:2] for c in corners])
+    u0, sc = uv.mean(0), uv.std() or 1.0
+    rows = []
+    for (X, Y, Z), (u, v) in zip(corners, (uv - u0) / sc):
+        rows.append([X, Y, Z, 1, 0, 0, 0, 0, -u * X, -u * Y, -u * Z, -u])
+        rows.append([0, 0, 0, 0, X, Y, Z, 1, -v * X, -v * Y, -v * Z, -v])
+    P = np.linalg.svd(np.array(rows))[2][-1].reshape(3, 4)
+    c = -np.linalg.solve(P[:, :3], P[:, 3])  # the camera, in the unit-cube frame around base
+    d = np.linalg.solve(P[:, :3], np.array([(x - u0[0]) / sc, (y - u0[1]) / sc, 1.0]))
+    d /= np.linalg.norm(d)
+    return b + 20.0 * c, d if d @ -c >= 0 else -d
+
+
+def box_corners(ix, rows, flat=False):
+    """(n, 8, 3) corners of the buildings `rows` (flat: a 0.5 m slab, for footprints)."""
+    rows = np.asarray(rows, np.int64)
+    c, t, wd = ix["c"][rows], ix["t"][rows], ix["wd"][rows]
+    y0 = ix["y0"][rows]
+    h = np.full(len(rows), .5) if flat else ix["h"][rows]
+    out = np.zeros((len(rows), 8, 3))
+    for k, (sx, sy, sz) in enumerate([(a, b, e) for a in (-.5, .5) for b in (0, 1) for e in (-.5, .5)]):
+        lx, lz = sx * wd[:, 0], sz * wd[:, 1]
+        out[:, k, 0] = c[:, 0] + t[:, 0] * lx - t[:, 1] * lz
+        out[:, k, 1] = y0 + sy * h
+        out[:, k, 2] = c[:, 1] + t[:, 1] * lx + t[:, 0] * lz
+    return out
+
+
+EDGES = np.array(((0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)), np.int64)
+
+
+def boxes_geo(corners):
+    geo = hou.Geometry()
+    corners = corners[:MAX_BOXES]
+    if len(corners):
+        geo.createPoints([tuple(q) for q in corners.reshape(-1, 3).tolist()])
+        geo.createPolygons((EDGES[None] + 8 * np.arange(len(corners))[:, None, None]).reshape(-1, 2).tolist(), False)
+    return geo
+
+
+def points_geo(pts):
+    geo = hou.Geometry()
+    if len(pts):
+        geo.createPoints([tuple(float(v) for v in q) for q in pts])
+    return geo
+
+
+def road_ghost_geo(pts, width):
+    """The ghost of a road being drawn: its centre line and both edges, 0.6 m above the ground."""
+    geo = hou.Geometry()
+    pts = np.asarray(pts, np.float64)
+    if len(pts) < 2:
+        return geo
+    d = np.diff(pts, axis=0)
+    d /= np.maximum(np.linalg.norm(d, axis=1), 1e-9)[:, None]
+    seg_n = np.stack([-d[:, 1], d[:, 0]], 1)
+    n = np.vstack([seg_n[:1], seg_n[:-1] + seg_n[1:], seg_n[-1:]])  # a vertex takes the mean of its segments' normals
+    n /= np.maximum(np.linalg.norm(n, axis=1), 1e-9)[:, None]
+    for off in (0.0, width / 2, -width / 2):
+        q = pts + n * off
+        made = geo.createPoints([(float(x), .6, float(z)) for x, z in q])
+        poly = geo.createPolygon(is_closed=False)
+        for p in made:
+            poly.addVertex(p)
+    return geo
+
+
+def outline_geo(polys, closed=True):
+    """Closed outlines of the polygons [[(x, z), ...], ...], 0.7 m above the ground."""
+    geo = hou.Geometry()
+    for pts in polys:
+        made = list(geo.createPoints([(float(x), .7, float(z)) for x, z in pts]))
+        poly = geo.createPolygon(is_closed=False)
+        for p in made + (made[:1] if closed and len(made) > 2 else []):
+            poly.addVertex(p)
+    return geo
+
+
+def stamp_models(path):
+    """The USD files a Stamp Models value names (expanded): one file, a folder of them, or a glob pattern; sorted."""
+    if not path:
+        return []
+    if os.path.isdir(path):
+        path = os.path.join(path, "*")
+    files = glob.glob(path) if any(ch in path for ch in "*?[") else [path] if os.path.isfile(path) else []
+    return sorted(f.replace("\\", "/") for f in files if f.lower().endswith(MODEL_EXT))
+
+
+def stamp_ghost_geo(c, t, w, d, h):
+    """The ghost of a stamp: its box (frame t, w along it, d across) and a tick from the centre to the front."""
+    one = {"c": np.array([c], np.float64), "t": np.array([t], np.float64), "wd": np.array([[w, d]], np.float64),
+           "y0": np.zeros(1), "h": np.array([h], np.float64)}
+    geo = boxes_geo(box_corners(one, [0]))
+    n = (-t[1], t[0])  # the front: a model's +Z, the side a street-aligned stamp faces
+    made = geo.createPoints([(c[0], .7, c[1]), (c[0] + n[0] * (d / 2 + 4), .7, c[1] + n[1] * (d / 2 + 4))])
+    poly = geo.createPolygon(is_closed=False)
+    for q in made:
+        poly.addVertex(q)
+    return geo
+
+
+def seg_nearest(p, a, b):
+    """Distances from p to the segments a[i]-b[i] and the nearest points on them."""
+    d = b - a
+    t = np.clip(((p - a) * d).sum(1) / np.maximum((d * d).sum(1), 1e-12), 0, 1)
+    q = a + t[:, None] * d
+    return np.linalg.norm(q - p, axis=1), q
+
+
+def hud_template(mode, icon="MISC_paint"):
+    rows = [{"id": "mode", "label": "Mode", "key": " ".join(KEYS[m].upper() for m in LIVE)},
+            {"id": "mode_g", "type": "choicegraph", "count": len(LIVE)},
+            {"type": "divider", "label": LABELS[mode]}]
+    rows += [{"label": a, "key": b} for a, b in HINTS[mode]]
+    rows += [{"type": "divider", "label": "Values"}]
+    if mode in ("zone", "district"):
+        rows.append({"id": "v_zone", "label": "Zone"})
+    if mode in BRUSH:
+        rows.append({"id": "v_brush", "label": "Radius" if mode in ("zone", "regen", "style", "sculpt") else "Radius / Strength"})
+    if mode == "sculpt":
+        rows.append({"id": "v_sculpt", "label": "Sculpt"})
+    if mode == "style":
+        rows.append({"id": "v_style", "label": "Style"})
+    if mode in POINTS:
+        rows.append({"id": "v_road", "label": "Road"})
+    if mode == "stamp":
+        rows.append({"id": "v_stamp", "label": "Stamp"})
+    if mode == "override":
+        rows.append({"id": "v_ov", "label": "Override"})
+    if mode == "edit":
+        rows.append({"id": "v_edit", "label": "Edit"})
+    if mode == "emitter":
+        rows.append({"id": "v_em", "label": "Emitter"})
+    rows += [{"id": "v_hover", "label": "Building"}, {"id": "v_data", "label": "Authored"}, {"type": "divider", "label": "Keys"}]
+    # 1.20: no list of all 13 tools (the Mode row's key strip and the Tool menu name them), only the active tool's keys
+    if mode in BRUSH:
+        rows.append({"label": "Brush radius / strength", "key": "Shift / Ctrl mousewheel"})
+    rows.append({"label": "Cancel", "key": "Esc"})
+    return {"title": "Metropolaris", "desc": "Interactive Mode", "icon": icon, "rows": rows}
+
+
+if QtCore is not None:
+    class _DropFilter(QtCore.QObject):
+        """An application event filter: the Library panel's drag (mime ASSET_MIME) goes to the state while it is over a viewport."""
+
+        def __init__(self, state):
+            QtCore.QObject.__init__(self)
+            self.state = state
+
+        def eventFilter(self, obj, event):
+            T = QtCore.QEvent.Type
+            t = event.type()
+            if t == T.DragLeave:
+                self.state.drag_end()
+                if obj.objectName() in VIEW_WIDGETS:  # redraw so the box goes (an item view's update() needs an index)
+                    obj.update()
+                return False
+            if t not in (T.DragEnter, T.DragMove, T.Drop) or not event.mimeData().hasFormat(ASSET_MIME):
+                return False
+            try:
+                return self.state.on_drag(obj, event, t == T.Drop)
+            except Exception:
+                if STRICT:
+                    raise
+                traceback.print_exc()
+                return False
+
+
+class CityState(object):
+    def __init__(self, state_name, scene_viewer):
+        self.state_name, self.scene_viewer = state_name, scene_viewer
+        self.node = None
+        self.stroke = None  # the authored data being edited, until the button is released
+        self.hover = None
+        self.sel = None
+        self.hud_mode = None
+        self.hud_vals = None
+        self.drawn_key = None
+        self.last = None  # last ground point of the stroke
+        self.road_pts = []  # Road Draw: the points placed so far, [(x, z)]
+        self.road_press = False
+        self.road_key = None  # (index serial) of the snap arrays below
+        self.snap_kind = None
+        self.stamp_p = None  # Building Stamp: the last ground point, and the HUD line of the stamp under the mouse
+        self.stamp_info = "-"
+        self.msg = None  # a message for the prompt line, set after the HUD update
+        self.sculpt_target = None  # Terrain Sculpt: the ground height where the stroke started (Flatten)
+        self.models_key = self.models = None
+        self.drop_filter = None  # Deploy Asset: the application event filter that sees the Library panel's drag
+        G = hou.drawableGeometryType
+        self.ring = hou.GeometryDrawable(scene_viewer, G.Line, "metropolaris_brush")
+        self.hbox = hou.GeometryDrawable(scene_viewer, G.Line, "metropolaris_hover")
+        self.sbox = hou.GeometryDrawable(scene_viewer, G.Line, "metropolaris_selected")
+        self.locked = hou.GeometryDrawable(scene_viewer, G.Line, "metropolaris_locked")
+        self.gone = hou.GeometryDrawable(scene_viewer, G.Line, "metropolaris_demolished")
+        self.ovr = hou.GeometryDrawable(scene_viewer, G.Line, "metropolaris_overridden")
+        self.marks = hou.GeometryDrawable(scene_viewer, G.Line, "metropolaris_stroke")
+        self.ghost = hou.GeometryDrawable(scene_viewer, G.Line, "metropolaris_road_ghost")
+        self.snapmark = hou.GeometryDrawable(scene_viewer, G.Point, "metropolaris_road_snap")
+        self.ghost.setParams({"color1": hou.Vector4((1.0, .85, .1, 1.0)), "line_width": 2.0})
+        self.linkroad = hou.GeometryDrawable(scene_viewer, G.Line, "metropolaris_linked_road")  # 1.21: picked on the map
+        self.linkroad.setParams({"color1": hou.Vector4(YELLOW), "line_width": 3.0})
+        self.link_serial = None
+        self.ems = {}  # 1.28 Emitter: one point drawable per kind, and the selected one
+        self.em_drag = self.em_drag_p = None
+        self.cells = {}  # one point drawable per zone / height sign
+        self.hbox.setParams({"color1": hou.Vector4(GREY), "line_width": 1.5})
+        self.sbox.setParams({"color1": hou.Vector4(YELLOW), "line_width": 2.5})
+        self.locked.setParams({"color1": hou.Vector4(BLUE), "line_width": 2.0})
+        self.gone.setParams({"color1": hou.Vector4(RED), "line_width": 2.0})
+        self.ovr.setParams({"color1": hou.Vector4(ORANGE), "line_width": 2.0})
+
+    # ----- node data
+    def _m(self):
+        return self.node.hdaModule()
+
+    def _mode(self):
+        try:
+            return self.node.parm("ia_mode").evalAsString()
+        except Exception:
+            return "inspect"
+
+    def _authored(self):
+        return self._m().authored_load(self.node.evalParm("authored")) if self.stroke is None else self.stroke
+
+    def _index(self):
+        root = self.node.evalParm("city_root").rstrip("/")
+        ix = self._m().lot_index(root)
+        if ix is None:  # not cooked in this session yet
+            self.node.cook(force=False)
+            ix = self._m().lot_index(root)
+        return ix
+
+    def _set(self, name, value, lo, hi):
+        self.node.parm(name).set(min(max(value, lo), hi))
+
+    # ----- enter, exit
+    @guarded
+    def onEnter(self, kwargs):
+        self.node = kwargs["node"]
+        self.hud_mode = None
+        self._hud()
+        self._overlays(force=True)
+        self._handle(force=True)
+        self._drop_filter(True)
+
+    @guarded
+    def onExit(self, kwargs):
+        self.stroke = None
+        self._drop_filter(False)
+        for d in self._drawables():
+            d.show(False)
+
+    def onInterrupt(self, kwargs):
+        self.ring.show(False)
+        self.hbox.show(False)
+
+    def onResume(self, kwargs):
+        self.hud_mode = None
+        self._hud()
+
+    # ----- drawing
+    def _drawables(self):
+        return ([self.ring, self.hbox, self.sbox, self.locked, self.gone, self.ovr, self.marks, self.ghost, self.snapmark,
+                 self.linkroad] + list(self.cells.values()) + list(self.ems.values()))
+
+    def _linked(self):
+        """1.21 Blueprint: follow a selection made on the map (a lot gets the selection box, a road its centre line)."""
+        root = self.node.evalParm("city_root").rstrip("/")
+        s = self._m().BLUEPRINT_SEL.get(root)
+        if not s or s["serial"] == self.link_serial:
+            return
+        self.link_serial = s["serial"]
+        ix = self._index()
+        self.sel = ix["row"].get(s["id"]) if ix and s["kind"] == "lot" else None
+        self._box(self.sbox, self.sel)
+        road = next((r for r in (ix["roads"] if ix else ()) if r[0] == s["id"]), None) if s["kind"] == "road" else None
+        if road:
+            self.linkroad.setGeometry(outline_geo([road[1]], closed=False))
+        self.linkroad.show(road is not None)
+
+    def _cell_drawable(self, name, color):
+        d = self.cells.get(name)
+        if d is None:
+            d = self.cells[name] = hou.GeometryDrawable(self.scene_viewer, hou.drawableGeometryType.Point, "metropolaris_cells_" + name)
+            d.setParams({"color1": hou.Vector4(tuple(color) + (1.0,)), "radius": 3.0})
+        return d
+
+    def _overlays(self, force=False):
+        """Locked buildings (blue boxes), demolished footprints (red), and in the paint modes the painted cells."""
+        ix, a, mode = self._index(), self._authored(), self._mode()
+        key = (id(ix), ix and ix["serial"], self.node.evalParm("authored") if self.stroke is None else None, mode)
+        if key == self.drawn_key and not force and self.stroke is None:
+            return
+        self.drawn_key = key
+        rows = [ix["row"][i] for i in a["locked"] if ix and i in ix["row"]]
+        self.locked.setGeometry(boxes_geo(box_corners(ix, rows) if rows else np.zeros((0, 8, 3))))
+        self.locked.show(bool(rows))
+        rows = [ix["row"][i] for i in a["demolished"] if ix and i in ix["row"]]
+        self.gone.setGeometry(boxes_geo(box_corners(ix, rows, flat=True) if rows else np.zeros((0, 8, 3))))
+        self.gone.show(bool(rows))
+        rows = [ix["row"][i] for i in a["overrides"] if ix and i in ix["row"]] if mode == "override" else []
+        self.ovr.setGeometry(boxes_geo(box_corners(ix, rows) if rows else np.zeros((0, 8, 3))))
+        self.ovr.show(bool(rows))
+        groups = {}
+        c = a["cell"]
+        if mode in ("zone", "district"):  # District Paint shows the painted cells too
+            zc = self._m().ZONES
+            for k, z in a["zones"].items():
+                groups.setdefault(z, []).append(k)
+            colors = {z: zc[z]["color"] for z in zc}
+        elif mode in ("height", "density"):
+            for k, v in a[mode].items():
+                groups.setdefault("up" if v > 1 else "down", []).append(k)
+            colors = {"up": (1.0, .55, .1), "down": (.2, .8, 1.0)}
+        elif mode == "regen":
+            groups = {"regen": list(a["reseed"])} if a["reseed"] else {}
+            colors = {"regen": (.8, .4, 1.0)}
+        elif mode == "sculpt":
+            for k, v in a["ground"].items():
+                groups.setdefault("ground_up" if v > 0 else "ground_down", []).append(k)
+            colors = {"ground_up": (1.0, .55, .1), "ground_down": (.2, .8, 1.0)}
+        elif mode == "style":
+            for k, s in a["styles"].items():
+                groups.setdefault("style_" + s, []).append(k)
+            colors = {"style_" + s: STYLE_COLORS.get(s, (1, 1, 1)) for s in set(a["styles"].values())}
+        for name, d in self.cells.items():
+            if name not in groups:
+                d.show(False)
+        self._emitters_draw()
+        for name, keys in groups.items():
+            ij = np.array([[int(v) for v in k.split(",")] for k in keys], np.float64)
+            cx, cz = (ij[:, 0] + .5) * c, (ij[:, 1] + .5) * c
+            h = self._terrain()  # 1.19: on the hills
+            pts = np.stack([cx, (np.asarray(h(cx, cz), np.float64) + .5) if h else np.full(len(ij), .3), cz], 1)
+            d = self._cell_drawable(name, colors[name])
+            d.setGeometry(points_geo(pts))
+            d.show(True)
+
+    def _ring_at(self, p, r):
+        geo = hou.Geometry()
+        ang = np.linspace(0, 2 * np.pi, RING + 1)
+        h = self._terrain()  # 1.19: the ring lies on the hills
+        xz = [(p[0] + r * np.cos(a), p[2] + r * np.sin(a)) for a in ang]
+        pts = geo.createPoints([(x, (h(x, z) if h else p[1]) + .5, z) for x, z in xz])
+        poly = geo.createPolygon(is_closed=False)
+        for q in pts:
+            poly.addVertex(q)
+        return geo
+
+    def _brush(self, p, ctrl=False, shift=False):
+        mode = self._mode()
+        if p is None or mode not in BRUSH:
+            self.ring.show(False)
+            return
+        if mode == "zone":
+            color = GREY if ctrl else tuple(self._m().ZONES[self.node.parm("ia_zone").evalAsString()]["color"]) + (1.0,)
+        elif mode == "style":
+            color = GREY if ctrl else tuple(STYLE_COLORS.get(self.node.parm("ia_style").evalAsString(), (1, 1, 1))) + (1.0,)
+        elif mode == "sculpt":
+            op = self._sculpt_op(ctrl)
+            color = GREY if shift else (.2, .8, 1.0, 1.0) if op == "lower" else (1.0, .55, .1, 1.0) if op == "raise" else YELLOW
+        else:  # height and density
+            color = GREY if shift else (.2, .8, 1.0, 1.0) if ctrl else (1.0, .55, .1, 1.0)
+        self.ring.setParams({"color1": hou.Vector4(color), "line_width": 2.0})
+        self.ring.setGeometry(self._ring_at(p, self.node.evalParm("ia_radius")))
+        self.ring.show(True)
+
+    def _box(self, drawable, row, flat=False, ix=None):
+        ix = ix or self._index()
+        if row is None or ix is None:
+            drawable.show(False)
+            return
+        drawable.setGeometry(boxes_geo(box_corners(ix, [row], flat)))
+        drawable.show(True)
+
+    # ----- 1.26 Edit Building: the edited index and the xform handle
+    def _edited(self, ix):
+        """The lot index with the authored edits applied (moved, turned, scaled), for picking and boxes in Edit Building."""
+        edits = self._authored()["edit"] if ix is not None else {}
+        rows = [(ix["row"][i], e) for i, e in edits.items() if i in ix["row"]] if edits else []
+        if not rows:
+            return ix
+        key = (ix["serial"], self.node.evalParm("authored"))
+        if getattr(self, "edited_key", None) != key:
+            c, t, wd, y0, h = (np.array(ix[k], np.float64) for k in ("c", "t", "wd", "y0", "h"))
+            for r, e in rows:
+                mv, s = e.get("t", (0.0, 0.0, 0.0)), e.get("s", 1.0)
+                yaw = np.arctan2(-t[r][1], t[r][0]) + np.radians(e.get("ry", 0.0))
+                c[r] += (mv[0], mv[2])
+                y0[r] += mv[1]
+                t[r] = (np.cos(yaw), -np.sin(yaw))
+                wd[r] *= s
+                h[r] *= s
+            self.edited_key, self.edited_ix = key, dict(ix, c=c, t=t, wd=wd, y0=y0, h=h)
+        return self.edited_ix
+
+    def _handle(self, force=False):
+        """Show the handle on the selected building in Edit Building (hidden otherwise); move it when the fields change."""
+        n = self.node
+        on = self._mode() == "edit" and bool(n.evalParm("ia_ed_id"))
+        key = (on, n.evalParm("ia_ed_id"), tuple(n.parmTuple("ia_ed_t").eval()), n.evalParm("ia_ed_ry"), n.evalParm("ia_ed_s"))
+        if key == getattr(self, "handle_key", None) and not force:
+            return
+        self.handle_key = key
+        try:
+            self.scene_viewer.showHandle(HANDLE, on)
+            if on:
+                hou.Handle(self.scene_viewer, HANDLE).update()
+        except Exception:
+            if STRICT:
+                raise
+
+    def _gen(self):
+        """(x, y, z, yaw) generated for the selected building, or None."""
+        if self.node is None:  # Houdini asks for the handle's values before onEnter
+            return None
+        ix = self._index()
+        row = ix["row"].get(self.node.evalParm("ia_ed_id")) if ix is not None else None
+        return None if row is None else self._m().edit_gen(ix, row)
+
+    @guarded
+    def onStateToHandle(self, kwargs):
+        g = self._gen() if kwargs.get("handle") == HANDLE else None
+        if g is None:
+            return
+        n = self.node
+        t, s = n.parmTuple("ia_ed_t").eval(), n.evalParm("ia_ed_s")
+        kwargs["parms"].update(tx=g[0] + t[0], ty=g[1] + t[1], tz=g[2] + t[2], rx=0.0, ry=g[3] + n.evalParm("ia_ed_ry"), rz=0.0,
+                               sx=s, sy=s, sz=s)
+
+    @guarded
+    def onBeginHandleToState(self, kwargs):
+        if kwargs.get("handle") == HANDLE:
+            self.scene_viewer.beginStateUndo("Metropolaris Edit Building")
+
+    @guarded
+    def onHandleToState(self, kwargs):
+        """A handle drag: the fields follow (UI_ONLY, so nothing cooks); the release writes the edit."""
+        g = self._gen() if kwargs.get("handle") == HANDLE else None
+        if g is None:
+            return
+        n, p, mod = self.node, kwargs["parms"], kwargs.get("mod_parms") or ()
+        n.parmTuple("ia_ed_t").set((p["tx"] - g[0], p["ty"] - g[1], p["tz"] - g[2]))
+        n.parm("ia_ed_ry").set((p["ry"] - g[3] + 180.0) % 360.0 - 180.0)
+        axis = next((k for k in ("sx", "sy", "sz") if k in mod), None)
+        if axis:  # the scale stays uniform: the axis dragged decides
+            n.parm("ia_ed_s").set(max(float(p[axis]), .01))
+        self.handle_key = None
+
+    @guarded
+    def onEndHandleToState(self, kwargs):
+        if kwargs.get("handle") != HANDLE:
+            return
+        try:
+            self._m().edit_apply(self.node, undo=False)
+        finally:
+            self.scene_viewer.endStateUndo()
+        self._hud()
+
+    @guarded
+    def onDraw(self, kwargs):
+        handle = kwargs["draw_handle"]
+        if self.node is None:  # a draw before onEnter
+            return
+        self._linked()
+        for d in self._drawables():
+            d.draw(handle)
+
+    # ----- HUD
+    def _describe(self, row):
+        ix = self._index()
+        if row is None or ix is None:
+            return "-"
+        i = ix["ids"][row]
+        a = self._authored()
+        state = " (locked)" if i in a["locked"] else " (demolished)" if ix["gone"][row] else ""
+        state += " (override)" if i in a["overrides"] else ""
+        size = self.node.evalParm("tile_size")
+        tile = ("T_%03d_%03d" % (int(np.floor(ix["c"][row][0] / size)), int(np.floor(-ix["c"][row][1] / size)))).replace("-", "m")
+        style = ix["style"][row] if "style" in ix else ""
+        return "%s  %s %s  %.0f m  %s%s%s" % (i, ix["zone"][row] or "-", ix["fam"][row], ix["h"][row], tile,
+                                            "  " + style if style else "", state)
+
+    def _hud(self):
+        mode = self._mode()
+        if self.hud_mode != mode:
+            self.hud_mode, self.hud_vals = mode, None
+            try:
+                self.scene_viewer.hudInfo(template=hud_template(mode, self._icon()))
+                self.scene_viewer.hudInfo(show=True)
+            except Exception:
+                if STRICT:
+                    raise
+        a = self._authored()
+        vals = {"mode": LABELS[mode], "mode_g": LIVE.index(mode), "v_hover": self._describe(self.hover),
+                "v_data": self._m().authored_summary(a)}
+        if mode in ("zone", "district"):
+            zp = "ia_zone" if mode == "zone" else "dp_zone"  # District Paint keeps its zone on the Districts tab
+            vals["v_zone"] = "%d  %s" % (self.node.evalParm(zp) + 1, self.node.parm(zp).evalAsString())
+        if mode in ("zone", "regen", "style", "sculpt"):
+            vals["v_brush"] = "%.3g m" % self.node.evalParm("ia_radius")
+        if mode == "sculpt":
+            op = self.node.parm("ia_sculpt_op").evalAsString()
+            vals["v_sculpt"] = "%d  %s  %s" % (self.node.evalParm("ia_sculpt_op") + 1, op,
+                                               "%.3g m" % self.node.evalParm("ia_sculpt_amount") if op in ("raise", "lower") else
+                                               "step %.3g m" % self.node.evalParm("ia_sculpt_step") if op == "terrace" else "")
+        if mode == "style":
+            vals["v_style"] = "%d  %s  (Region: %s)" % (self.node.evalParm("ia_style") + 1, self.node.parm("ia_style").evalAsString(),
+                                                         self.node.parm("region").evalAsString())
+        if mode in ("height", "density"):
+            vals["v_brush"] = "%.3g m / %.2f" % (self.node.evalParm("ia_radius"), self.node.evalParm("ia_strength"))
+        snapped = "  (on a %s)" % self.snap_kind if self.snap_kind else ""
+        if mode == "road":
+            cls = self.node.parm("ia_road_class").evalAsString()
+            vals["v_road"] = "%s %g m, %d points, snap %g m%s" % (cls, self._m().ROAD_WIDTHS[cls], len(self.road_pts),
+                                                                 self.node.evalParm("ia_snap"), snapped)
+        if mode == "stamp":
+            vals["v_stamp"] = self.stamp_info
+        if mode == "override":
+            h, fam, style = self._ov_values()
+            lh = self.node.evalParm("level_height")
+            vals["v_ov"] = "  ".join(("%.0f m (%d floors)" % (h, max(1, round(h / lh))) if h is not None else "height kept",
+                                      fam or "type kept", style or "style kept"))
+        if mode == "emitter":
+            i = self.node.evalParm("ia_em_sel")
+            e = next((x for x in self._m().atmo_emitters(self.node) if x["id"] == i), None)
+            vals["v_em"] = "%s  %s, strength %.2g" % (i, e["kind"], e["strength"]) if e else "new: %s, strength %.2g" % (
+                self.node.parm("ia_em_kind").evalAsString(), self.node.evalParm("ia_em_strength"))
+        if mode == "edit":
+            n = self.node
+            i, e = n.evalParm("ia_ed_id"), a["edit"].get(n.evalParm("ia_ed_id"), {})
+            vals["v_edit"] = "%s  %s" % (i, "  ".join("%s %s" % (k, v) for k, v in sorted(e.items())) or "not edited") if i else "-"
+        self._handle()
+        if vals != self.hud_vals:
+            self.hud_vals = vals
+            try:
+                self.scene_viewer.hudInfo(values=vals)
+            except Exception:
+                if STRICT:
+                    raise
+        warn = ""
+        if mode in ("zone", "density", "district") and self.node.parm("zone_mode").evalAsString() == "off":
+            warn = " Zoning is Off (Districts tab): this shows once it is Automatic or Painted."
+        self.scene_viewer.setPromptMessage("Metropolaris %s: %s.%s" % (LABELS[mode], "; ".join("%s %s" % (b, a_) for a_, b in HINTS[mode]), warn))
+
+    # ----- 1.32 Deploy Asset: an asset dragged from the Library panel onto a building
+    def _drop_filter(self, on):
+        """Watch the application for the Library panel's drag while this state is the current one."""
+        app = QtWidgets.QApplication.instance() if QtCore is not None else None
+        if app is None:  # no Qt (hython)
+            return
+        if on and self.drop_filter is None:
+            self.drop_filter = _DropFilter(self)
+            app.installEventFilter(self.drop_filter)
+        elif not on and self.drop_filter is not None:
+            app.removeEventFilter(self.drop_filter)
+            self.drop_filter = None
+            self.drag_end()
+
+    def drag_end(self):
+        self.marks.show(False)
+        self._redraw()
+
+    def _redraw(self):
+        """Houdini does not redraw the viewport during a Qt drag: ask for it so onDraw shows or hides the box."""
+        try:
+            self.scene_viewer.curViewport().draw()
+        except AttributeError:  # a stub viewer without a viewport (tests)
+            pass
+
+    def _drop_row(self, obj, pos, ix):
+        """Row of the building under `pos` (local, top left origin) of the viewport widget `obj`, or None."""
+        k = obj.devicePixelRatioF()
+        x, y = pos.x() * k, (obj.height() - pos.y()) * k  # Houdini's viewport origin is the bottom left
+        vps = [(vp, tuple(vp.size())) for vp in self.scene_viewer.viewports() if tuple(vp.size())[2:] != (101, 101)]  # 101 x 101: hidden
+        # the widget of this Scene Viewer's viewports (not another Houdini pane): its size is that of their union
+        if not vps or abs(max(s[0] + s[2] for _, s in vps) - obj.width() * k) > 2 or abs(max(s[1] + s[3] for _, s in vps) - obj.height() * k) > 2:
+            return None
+        for vp, (vx, vy, w, h) in vps:
+            if vx <= x < vx + w and vy <= y < vy + h:
+                o, d = view_ray(vp, x - vx, y - vy, vp.defaultCamera().pivot())
+                row = pick_lot(ix, o, d)
+                return None if row is None or ix["gone"][row] else row
+        return None
+
+    def on_drag(self, obj, event, drop):
+        """The Library panel's drag at `event` (widget `obj`): over a viewport, the building under the mouse gets a green box
+        and the drop puts the asset on it. True when the event is taken (the cursor shows no drop over empty ground)."""
+        if obj.objectName() not in VIEW_WIDGETS:
+            return False
+        ix = self._index()
+        if ix is None:
+            return False
+        row = self._drop_row(obj, event.position().toPoint() if hasattr(event, "position") else event.pos(), ix)
+        if row is None:
+            self.drag_end()
+            if not drop:
+                self.scene_viewer.setPromptMessage("Metropolaris Deploy Asset: no building under the cursor (a street, a demolished building or outside the viewport).")
+            event.ignore()
+            return True
+        if not drop:
+            self.marks.setParams({"color1": hou.Vector4(GREEN), "line_width": 3.0})
+            self.marks.setGeometry(boxes_geo(box_corners(ix, [row])))
+            self.marks.show(True)
+            obj.update()  # the viewport does not redraw by itself during a drag
+            self._redraw()
+            event.acceptProposedAction()
+            return True
+        self.drag_end()
+        event.acceptProposedAction()
+        self.place_asset(ix["ids"][row], bytes(event.mimeData().data(ASSET_MIME)).decode("utf-8").split("\n")[0].strip())
+        return True
+
+    def place_asset(self, id, file):
+        """Replace building `id` with the Library asset `file` (it keeps its proportions, shrunk to fit; one undo step)."""
+        m = self._m()
+        try:
+            m.asset_size(file)
+            a = m.authored_load(self.node.evalParm("authored"))
+            m.authored_edit(a, id, model=file, fit="keep")
+            with hou.undos.group("Metropolaris Deploy Asset"):  # a drop is not a state callback: no beginStateUndo
+                self.node.parm("authored").set(m.authored_dump(a))
+            msg = "Metropolaris Deploy Asset: %s now uses %s (Ctrl+Z undoes it)." % (id, os.path.basename(file))
+        except ValueError as exc:
+            msg = "Metropolaris Deploy Asset: %s." % exc
+        if self.node.evalParm("ia_ed_id") == id:
+            m.edit_select(self.node, id)  # Edit Building's fields show the new model, so its next apply keeps it
+        self._overlays()
+        self.scene_viewer.setPromptMessage(msg)
+        return msg
+
+    def _icon(self):
+        try:
+            return self.node.type().definition().icon() or "MISC_paint"
+        except Exception:
+            return "MISC_paint"
+
+    # ----- events
+    def _ray(self, ui_event):
+        o, d = ui_event.ray()
+        return np.array(tuple(o), np.float64), np.array(tuple(d), np.float64)
+
+    def _terrain(self):
+        """Ground h(x, z) of the city as the brushes see it (1.19): the generated terrain of the last build plus the
+        sculpted offsets of the authored data (the stroke's own while sculpting). None when flat."""
+        ix = self._index()
+        root = self.node.evalParm("city_root").rstrip("/")
+        ground = self._authored()["ground"]
+        key = (ix and ix["serial"], root, tuple(sorted(ground.items())))
+        if key != getattr(self, "terrain_key", None):
+            self.terrain_key = key
+            self.terrain_fn = self._m().terrain_with(self._m().GROUND.get(root), ground)
+        return self.terrain_fn
+
+    def _ground(self, o, d):
+        """Where the ray meets the ground: the plane y = 0, or the terrain (1.19), found by marching down the ray from
+        above the highest ground and refining the first crossing."""
+        h = self._terrain()
+        if h is None:
+            if abs(d[1]) < 1e-9:
+                return None
+            t = -o[1] / d[1]
+            return o + t * d if t > 0 else None
+        if d[1] >= -1e-6:
+            return None
+        lo_y, hi_y = -200.0, 1000.0  # the ground stays inside: relief up to 300 m, sculpting -150 .. +400 m
+        t0, t1 = max((o[1] - hi_y) / -d[1], 0.0), (o[1] - lo_y) / -d[1]
+        below = lambda t: o[1] + t * d[1] - h(o[0] + t * d[0], o[2] + t * d[2]) <= 0
+        n = 200
+        prev = t0
+        for k in range(1, n + 1):
+            t = t0 + (t1 - t0) * k / n
+            if below(t):
+                a, b = prev, t
+                for _ in range(30):
+                    mid = .5 * (a + b)
+                    a, b = (a, mid) if below(mid) else (mid, b)
+                return o + b * d
+            prev = t
+        return None
+
+    @guarded
+    def onMouseEvent(self, kwargs):
+        ev = kwargs["ui_event"]
+        dev, reason = ev.device(), ev.reason()
+        R = hou.uiEventReason
+        o, d = self._ray(ev)
+        p = self._ground(o, d)
+        mode = self._mode()
+        ix = self._index()
+        if mode in POINTS:
+            self.ring.show(False)
+            self.hbox.show(False)
+            return self._road_mouse(reason, dev, p, ix)
+        if mode == "stamp":
+            self.ring.show(False)
+            return self._stamp_mouse(reason, dev, o, d, p, ix)
+        if mode == "emitter":
+            self.ring.show(False)
+            self.hbox.show(False)
+            return self._emitter_mouse(reason, dev, o, d, p, ix)
+        pix = self._edited(ix) if mode == "edit" else ix  # 1.26: edited buildings are picked where they stand
+        self.hover = pick_lot(pix, o, d)
+        ctrl, shift = dev.isCtrlKey(), dev.isShiftKey()
+        if mode in BRUSH:
+            self.hbox.show(False)
+            self._brush(p, ctrl, shift)
+        else:
+            self.ring.show(False)
+            self._box(self.hbox, self.hover, bool(ix is not None and self.hover is not None and ix["gone"][self.hover]), ix=pix)
+        start = reason in (R.Start, R.Picked) and dev.isLeftButton()
+        if start:
+            self.stroke, self.last, self.touched, self.ids, self.on = self._m().authored_load(self.node.evalParm("authored")), None, set(), [], None
+        if self.stroke is not None and (start or reason == R.Active):
+            self._stroke_step(mode, p, ix, ctrl, shift)
+        if self.stroke is not None and reason in (R.Changed, R.Picked):
+            self._commit(mode, ix)
+        self._overlays()
+        self._hud()
+        if self.msg:
+            self.scene_viewer.setPromptMessage(self.msg)
+            self.msg = None
+        return True
+
+    def _stroke_step(self, mode, p, ix, ctrl, shift):
+        m = self._m()
+        if mode in ("inspect", "edit"):
+            self.sel = self.hover
+            self._box(self.sbox, self.sel, ix=self._edited(ix) if mode == "edit" else None)
+            self.linkroad.show(False)
+            if ix is not None:  # 1.21: the Blueprint map selects it too
+                self.link_serial = m.select_linked(self.node.evalParm("city_root"), "lot" if self.sel is not None else None,
+                                                   None if self.sel is None else ix["ids"][self.sel])
+            if mode == "edit" and self.on is None:  # 1.26: the building the Interactive tab and the handle edit
+                self.on = "select"
+                m.edit_select(self.node, "" if self.sel is None or ix is None else ix["ids"][self.sel])
+                self._handle(force=True)
+            return
+        if mode in ("demolish", "lock"):
+            if self.hover is None:
+                return
+            i = ix["ids"][self.hover]
+            kind = "demolished" if mode == "demolish" else "locked"
+            if self.on is None:  # the first building decides: add, or (already in the set) remove
+                self.on = i not in self.stroke[kind]
+            if i not in self.ids:
+                self.ids.append(i)
+            rows = [ix["row"][k] for k in self.ids]
+            self.marks.setParams({"color1": hou.Vector4((RED if mode == "demolish" else BLUE) if self.on else GREY), "line_width": 3.0})
+            self.marks.setGeometry(boxes_geo(box_corners(ix, rows)))
+            self.marks.show(True)
+            return
+        if mode == "district":  # 1.31 District Paint: the hovered building, or its whole street block
+            if self.hover is None:
+                return
+            self.on = "clear" if ctrl else "set"
+            rows = m.block_rows(ix, self.hover) if self.node.parm("dp_pick").evalAsString() == "block" else [self.hover]
+            self.ids += [ix["ids"][r] for r in rows if ix["ids"][r] not in self.ids]
+            self.marks.setParams({"color1": hou.Vector4(GREY if ctrl else tuple(m.ZONES[self.node.parm("dp_zone").evalAsString()]["color"]) + (1.0,)),
+                                  "line_width": 3.0})
+            self.marks.setGeometry(boxes_geo(box_corners(ix, [ix["row"][k] for k in self.ids])))
+            self.marks.show(True)
+            return
+        if mode == "override":
+            if self.hover is None:
+                return
+            i = ix["ids"][self.hover]
+            if shift:  # copy the building under the mouse into the Override parameters, once per click
+                if self.on is None:
+                    self.on = "copy"
+                    n = self.node
+                    n.parm("ia_ov_h_on").set(1)
+                    self._set("ia_ov_h", float(ix["h"][self.hover]), 3.0, 600.0)
+                    fam = ix["fam"][self.hover]
+                    n.parm("ia_ov_fam").set(fam if fam in n.parm("ia_ov_fam").menuItems() else "keep")
+                    n.parm("ia_ov_style").set(ix["style"][self.hover] or n.parm("region").evalAsString())
+                return
+            self.on = "clear" if ctrl else "set"
+            if i not in self.ids:
+                self.ids.append(i)
+            self.marks.setParams({"color1": hou.Vector4(GREY if ctrl else ORANGE), "line_width": 3.0})
+            self.marks.setGeometry(boxes_geo(box_corners(ix, [ix["row"][k] for k in self.ids])))
+            self.marks.show(True)
+            return
+        if p is None:
+            return
+        r = self.node.evalParm("ia_radius")
+        if mode == "sculpt" and self.last is None:  # Flatten levels to the ground where the stroke starts
+            self.sculpt_target = float(p[1])
+        # dabs every half radius from the last point, so a fast stroke leaves no gaps
+        a0 = self.last if self.last is not None else p
+        n = max(1, int(np.ceil(np.hypot(*(p - a0)[[0, 2]]) / max(r * .5, 1e-3))))
+        for k in range(1, n + 1) if self.last is not None else [1]:
+            q = a0 + (p - a0) * (k / n)
+            if mode == "zone":
+                m.authored_paint_zone(self.stroke, q[0], q[2], r, None if ctrl else self.node.parm("ia_zone").evalAsString())
+            elif mode == "regen":
+                m.authored_paint_reseed(self.stroke, q[0], q[2], r, self.touched, reset=ctrl)
+            elif mode == "style":
+                m.authored_paint_style(self.stroke, q[0], q[2], r, None if ctrl else self.node.parm("ia_style").evalAsString())
+            elif mode == "sculpt":
+                nd = self.node
+                m.authored_sculpt(self.stroke, q[0], q[2], r, "reset" if shift else self._sculpt_op(ctrl), nd.evalParm("ia_sculpt_amount"),
+                                  self.touched, m.GROUND.get(nd.evalParm("city_root").rstrip("/")), self.sculpt_target,
+                                  nd.evalParm("ia_sculpt_step"))
+            else:  # height or density
+                s = self.node.evalParm("ia_strength")
+                m.authored_paint_height(self.stroke, q[0], q[2], r, None if shift else 1.0 / (1.0 + s) if ctrl else 1.0 + s,
+                                        self.touched, mode)
+        self.last = p
+
+    def _commit(self, mode, ix):
+        m, a = self._m(), self.stroke
+        if mode in ("demolish", "lock") and self.ids:
+            m.authored_set(a, "demolished" if mode == "demolish" else "locked", self.ids, self.on, ix)
+        msg = None
+        if mode == "district" and self.ids and self.on in ("set", "clear"):
+            m.authored_paint_buildings(a, ix, [ix["row"][k] for k in self.ids],
+                                       self.node.parm("dp_zone").evalAsString() if self.on == "set" else None)
+        if mode == "override" and self.ids and self.on in ("set", "clear"):
+            vals = self._ov_values() if self.on == "set" else (None, None, None)
+            done = m.authored_override(a, self.ids, *vals)
+            skipped = [i for i in self.ids if i not in done and (i in a["locked"] or i.startswith("as_"))]
+            if skipped:
+                msg = "Metropolaris Override: %s kept (locked buildings keep their values; edit a stamp in Building Stamp)." % " ".join(skipped)
+        if mode in ("inspect", "edit") and self.sel is not None:
+            self.scene_viewer.setPromptMessage("Metropolaris: %s" % self._describe(self.sel))
+        self.stroke = None
+        self.marks.show(False)
+        self._write(a, LABELS[mode])
+        self.msg = msg  # shown by onMouseEvent after the HUD's own prompt
+
+    def _sculpt_op(self, ctrl=False):
+        """Terrain Sculpt (T): the operation of the Sculpt menu; Ctrl swaps raise and lower."""
+        op = self.node.parm("ia_sculpt_op").evalAsString()
+        return {"raise": "lower", "lower": "raise"}.get(op, op) if ctrl else op
+
+    def _ov_values(self):
+        """Override (O): the height (or None), building type and style a click gives."""
+        n = self.node
+        fam, style = n.parm("ia_ov_fam").evalAsString(), n.parm("ia_ov_style").evalAsString()
+        return (n.evalParm("ia_ov_h") if n.evalParm("ia_ov_h_on") else None, None if fam == "keep" else fam,
+                None if style == "keep" else style)
+
+    def _write(self, a, label):
+        """Write the authored data, one undo step, only when it changed."""
+        text = self._m().authored_dump(a)
+        if text != self.node.evalParm("authored"):
+            self.scene_viewer.beginStateUndo("Metropolaris %s" % label)
+            try:
+                self.node.parm("authored").set(text)
+            finally:
+                self.scene_viewer.endStateUndo()
+
+    # ----- Emitter (1.28): manual atmosphere emitters in atmo_emitters
+    def _emitter_point(self, o, d, p, ix):
+        """Where a click puts an emitter: on the roof of the building under the mouse, else on the ground."""
+        row = pick_lot(ix, o, d) if ix is not None else None
+        if row is None or abs(d[1]) < 1e-9:
+            return p
+        y = float(ix["y0"][row] + ix["h"][row])
+        return o + (y - o[1]) / d[1] * d
+
+    def _emitter_draw_list(self, ems):
+        sel = self.node.evalParm("ia_em_sel")
+        groups = {}
+        for e in ems:
+            q = self.em_drag_p if e["id"] == self.em_drag and self.em_drag_p is not None else e["p"]
+            groups.setdefault("sel" if e["id"] == sel else e["kind"], []).append((q[0], q[1] + .5, q[2]))
+        on = self._mode() == "emitter"
+        for k, d in self.ems.items():
+            d.show(on and k in groups)
+        for k, pts in groups.items() if on else ():
+            d = self.ems.get(k)
+            if d is None:
+                d = self.ems[k] = hou.GeometryDrawable(self.scene_viewer, hou.drawableGeometryType.Point, "metropolaris_emitter_" + k)
+                d.setParams({"color1": hou.Vector4(YELLOW if k == "sel" else EMITTER_COLORS[k]), "radius": 7.0})
+            d.setGeometry(points_geo(pts))
+            d.show(True)
+
+    def _emitters_draw(self):
+        try:
+            ems = self._m().atmo_emitters(self.node)
+        except ValueError:
+            ems = []
+        self._emitter_draw_list(ems)
+
+    def _write_emitters(self, ems, label):
+        """Write the emitters, one undo step, only when they changed."""
+        text = self._m().emitters_dump(ems)
+        if text != self.node.evalParm("atmo_emitters"):
+            self.scene_viewer.beginStateUndo("Metropolaris %s" % label)
+            try:
+                self.node.parm("atmo_emitters").set(text)
+            finally:
+                self.scene_viewer.endStateUndo()
+
+    def _emitter_mouse(self, reason, dev, o, d, p, ix):
+        R = hou.uiEventReason
+        m, n = self._m(), self.node
+        q = self._emitter_point(o, d, p, ix)
+        ems = m.atmo_emitters(n)
+        near = None
+        if q is not None and ems:
+            dist = [np.hypot(e["p"][0] - q[0], e["p"][2] - q[2]) for e in ems]
+            k = int(np.argmin(dist))
+            near = ems[k] if dist[k] <= EMITTER_PICK else None
+        if reason in (R.Start, R.Picked) and dev.isLeftButton():
+            self.em_drag = self.em_drag_p = None
+            if near is not None:  # select it (its kind and strength show on the tool's fields); a drag moves it
+                n.parm("ia_em_sel").set(near["id"])
+                n.parm("ia_em_kind").set(near["kind"])
+                n.parm("ia_em_strength").set(near["strength"])
+                self.em_drag = near["id"] if reason == R.Start else None
+            elif q is not None:
+                eid = m.emitters_add(ems, n.parm("ia_em_kind").evalAsString(), q, n.evalParm("ia_em_strength"))
+                self._write_emitters(ems, "Add Emitter")
+                n.parm("ia_em_sel").set(eid)
+        elif reason == R.Active and self.em_drag and q is not None:
+            self.em_drag_p = [float(v) for v in q]
+        elif reason == R.Changed and self.em_drag:
+            if self.em_drag_p is not None:
+                for e in ems:
+                    if e["id"] == self.em_drag:
+                        e["p"] = self.em_drag_p
+                self._write_emitters(ems, "Move Emitter")
+            self.em_drag = self.em_drag_p = None
+        self._emitter_draw_list(ems)
+        self._hud()
+        return True
+
+    def _emitter_delete(self):
+        n = self.node
+        i = n.evalParm("ia_em_sel")
+        ems = self._m().atmo_emitters(n)
+        if not any(e["id"] == i for e in ems):
+            return False
+        self._write_emitters([e for e in ems if e["id"] != i], "Delete Emitter")
+        n.parm("ia_em_sel").set("")
+        self._emitters_draw()
+        self._hud()
+        return True
+
+    # ----- Road Draw (1.15)
+    def _road_arrays(self, ix):
+        """Street segments and snap points (street ends and junctions) of the last build, kept until it changes."""
+        key = None if ix is None else ix["serial"]
+        if key == self.road_key and hasattr(self, "sa"):
+            return
+        self.road_key = key
+        # 1.21: shared with the Blueprint map (metropolaris.road_snap_arrays / snap_plan_point)
+        self.sa, self.sb, self.sr, self.sw, self.sv = self._m().road_snap_arrays(ix["roads"] if ix else ())
+
+    def _snap(self, p, shift):
+        """The point a click at p (x, z) adds: a street end or junction, else the nearest point of a street (within Snap
+        Distance), else (Shift) the 15 degree direction from the last point, else p itself."""
+        self._road_arrays(self._index())
+        x, z, self.snap_kind = self._m().snap_plan_point((self.sa, self.sb, self.sr, self.sw, self.sv), p[0], p[1],
+                                                         self.node.evalParm("ia_snap"), self.road_pts[:1])
+        if self.snap_kind:
+            return np.array((x, z), np.float64)
+        if shift and self.road_pts:
+            o = np.array(self.road_pts[-1], np.float64)
+            v = p - o
+            step = np.radians(15.0)
+            ang = np.round(np.arctan2(v[1], v[0]) / step) * step
+            self.snap_kind = "angle"
+            return o + np.hypot(v[0], v[1]) * np.array([np.cos(ang), np.sin(ang)])
+        self.snap_kind = None
+        return p
+
+    def _road_mouse(self, reason, dev, p, ix):
+        R = hou.uiEventReason
+        q = None if p is None else self._snap(np.array([p[0], p[2]]), dev.isShiftKey())
+        if reason == R.Start and dev.isLeftButton():
+            self.road_press, self.road_ctrl = True, dev.isCtrlKey()
+        elif reason in (R.Changed, R.Picked) and (self.road_press or reason == R.Picked):
+            ctrl = self.road_ctrl if self.road_press else dev.isCtrlKey()
+            self.road_press = False
+            if ctrl:
+                self._road_delete(None if p is None else np.array([p[0], p[2]]), ix)
+            elif q is not None and (not self.road_pts or np.hypot(*(np.array(self.road_pts[-1]) - q)) > .5):
+                self.road_pts.append((float(q[0]), float(q[1])))
+        self._road_draw(q)
+        self._hud()
+        return True
+
+    def _road_draw(self, q):
+        pts = list(self.road_pts) + ([(float(q[0]), float(q[1]))] if q is not None else [])
+        cls = self.node.parm("ia_road_class").evalAsString()
+        self.ghost.setParams({"color1": hou.Vector4(YELLOW), "line_width": 2.0})
+        self.ghost.setGeometry(road_ghost_geo(pts, self._m().ROAD_WIDTHS[cls]))
+        self.ghost.show(len(pts) >= 2)
+        if q is not None and self.snap_kind:
+            color = {"point": (.3, 1.0, .4, 1.0), "street": (.25, .6, 1.0, 1.0), "angle": (1.0, .85, .1, 1.0)}[self.snap_kind]
+            self.snapmark.setParams({"color1": hou.Vector4(color), "radius": 6.0})
+            self.snapmark.setGeometry(points_geo([(q[0], .7, q[1])]))
+            self.snapmark.show(True)
+        else:
+            self.snapmark.show(False)
+
+    def _road_clear(self):
+        self.road_pts, self.road_press, self.snap_kind = [], False, None
+        self.ghost.show(False)
+        self.snapmark.show(False)
+
+    def _road_finish(self):
+        if len(self.road_pts) < 2:
+            self.scene_viewer.setPromptMessage("Metropolaris Road Draw: click at least two points, then press Enter.")
+            return
+        m = self._m()
+        a = m.authored_load(self.node.evalParm("authored"))
+        rid = m.authored_add_road(a, self.road_pts, self.node.parm("ia_road_class").evalAsString())
+        n = len(self.road_pts)
+        self._road_clear()
+        self._write(a, "Road Draw")
+        self.scene_viewer.setPromptMessage("Metropolaris: road %s built (%d points)." % (rid, n))
+
+    def _road_delete(self, p, ix):
+        self._road_arrays(ix)
+        if p is None or not len(self.sa):
+            return
+        d, _ = seg_nearest(p, self.sa, self.sb)
+        i = int(np.argmin(d))
+        rid, _, w, mine = ix["roads"][self.sr[i]][:4]
+        if d[i] > w / 2 + 3:
+            self.scene_viewer.setPromptMessage("Metropolaris Road Draw: no street under the mouse.")
+            return
+        m = self._m()
+        a = m.authored_load(self.node.evalParm("authored"))
+        try:
+            m.authored_remove_road(a, rid)
+        except ValueError as e:  # the map is older than the authored data
+            self.scene_viewer.setPromptMessage("Metropolaris Road Draw: %s." % e)
+            return
+        self._write(a, "Delete Road")
+        self.scene_viewer.setPromptMessage("Metropolaris: street %s deleted%s." % (rid, "" if mine else " (a street of the plan, kept in roads_removed)"))
+
+    # ----- Building Stamp (1.17)
+    def _stamp_spec(self, a):
+        """What the next click places: dict(fam or model, w, d, h, size, label), or None (no model found)."""
+        n = self.node
+        if n.parm("ia_stamp_src").evalAsString() != "model":
+            fam = n.parm("ia_stamp_fam").evalAsString()
+            w, d, h = (n.evalParm(k) for k in ("ia_stamp_w", "ia_stamp_d", "ia_stamp_h"))
+            return dict(fam=fam, w=w, d=d, h=h, label="%s %g x %g x %g m" % (fam, w, d, h))
+        spec = n.evalParm("ia_stamp_file")
+        if spec != self.models_key:
+            self.models_key, self.models = spec, stamp_models(spec)
+        if not self.models:
+            return None
+        k = (len(a["stamps"]) % len(self.models) if n.parm("ia_stamp_pick").evalAsString() == "sequential"
+             else random.Random(len(a["stamps"])).randrange(len(self.models)))
+        f, size = self.models[k], n.evalParm("ia_stamp_size")
+        mw, mh, md = self._m().model_size(f)
+        hip = hou.text.expandString("$HIP")
+        if hip and f.startswith(hip + "/") and os.path.expandvars("$HIP") == hip:  # keep the scene portable
+            f = "$HIP" + f[len(hip):]
+        return dict(model=f, size=size, w=size * mw, d=size * md, h=size * mh,
+                    label="%s %g m (%d of %d)" % (os.path.basename(f), size, k + 1, len(self.models)))
+
+    def _stamp_plan(self, p, ix, a):
+        """Where a click at the ground point p places the stamp: dict(x, z, yaw, w, d, h, box, hits, spec), or None."""
+        spec = self._stamp_spec(a)
+        if spec is None or p is None:
+            return None
+        m, n = self._m(), self.node
+        c = np.array([p[0], p[2]], np.float64)
+        rot = n.evalParm("ia_stamp_rot")
+        yaw, w, d = rot, spec["w"], spec["d"]
+        self._road_arrays(ix)
+        aligned = False
+        if n.evalParm("ia_stamp_align") and len(self.sa):
+            dist, q = seg_nearest(c, self.sa, self.sb)
+            i = int(np.argmin(dist))
+            try:
+                walk = n.evalParm("sidewalk")
+            except Exception:
+                walk = 3.0
+            if dist[i] <= self.sw[i] / 2 + walk + max(w, d) + 20:
+                u = self.sb[i] - self.sa[i]
+                u /= max(np.hypot(*u), 1e-9)
+                nv = np.array([-u[1], u[0]])
+                side = 1.0 if np.dot(c - q[i], nv) >= 0 else -1.0
+                s = -side * nv  # from the building toward the street: its front
+                r = np.radians(rot)
+                half = (abs(w * np.sin(r)) + abs(d * np.cos(r))) / 2  # its depth across the street, turned by rot
+                c = q[i] - s * (self.sw[i] / 2 + walk + half)
+                yaw, aligned = np.degrees(np.arctan2(s[0], s[1])) + rot, True
+        yr = np.radians(yaw)
+        t = (float(np.cos(yr)), float(-np.sin(yr)))
+        box = m._corners((float(c[0]), float(c[1])), t, w, d)
+        hits = [s["id"] for s in a["stamps"] if m._overlap(box, m.stamp_box(s))]
+        reach = np.hypot(w, d) / 2
+        if len(self.sa):
+            dist, _ = seg_nearest(c, self.sa, self.sb)
+            for i in np.nonzero(dist < reach + self.sw / 2)[0]:
+                u = self.sb[i] - self.sa[i]
+                L = float(np.hypot(*u))
+                if L > 1e-6 and m._overlap(box, m._corners(tuple((self.sa[i] + self.sb[i]) / 2), tuple(u / L), L, self.sw[i])):
+                    hits.append("a street")
+                    break
+        for i in a["locked"]:
+            r = ix["row"].get(i) if ix else None
+            if r is not None and np.hypot(*(ix["c"][r] - c)) < reach + np.hypot(*ix["wd"][r]) / 2 and \
+                    m._overlap(box, m._corners(tuple(ix["c"][r]), tuple(ix["t"][r]), *ix["wd"][r])):
+                hits.append(i)
+        return dict(x=float(c[0]), z=float(c[1]), yaw=float(yaw) % 360, t=t, w=w, d=d, h=spec["h"], box=box, hits=hits,
+                    spec=spec, aligned=aligned)
+
+    def _stamp_draw(self, plan):
+        if plan is None:
+            self.ghost.show(False)
+            spec = self.node.evalParm("ia_stamp_file")
+            self.stamp_info = "no USD model found in %s" % spec if self.node.parm("ia_stamp_src").evalAsString() == "model" else "-"
+            return
+        ok = not plan["hits"] or self.node.evalParm("ia_stamp_overlap")
+        color = (.3, 1.0, .4, 1.0) if not plan["hits"] else (1.0, .6, .1, 1.0) if ok else RED
+        self.ghost.setParams({"color1": hou.Vector4(color), "line_width": 2.0})
+        self.ghost.setGeometry(stamp_ghost_geo((plan["x"], plan["z"]), plan["t"], plan["w"], plan["d"], plan["h"]))
+        self.ghost.show(True)
+        self.stamp_info = "%s, yaw %.0f%s%s" % (plan["spec"]["label"], plan["yaw"], ", facing the street" if plan["aligned"] else "",
+                                               "  OVERLAPS %s" % ", ".join(plan["hits"][:3]) if plan["hits"] else "")
+
+    def _stamp_mouse(self, reason, dev, o, d, p, ix):
+        R = hou.uiEventReason
+        m = self._m()
+        a = m.authored_load(self.node.evalParm("authored"))
+        self.stamp_p = p
+        ctrl = dev.isCtrlKey()
+        row = pick_lot(ix, o, d) if ctrl else None
+        sid = ix["ids"][row] if row is not None and ix["ids"][row].startswith("as_") else None
+        if ctrl:  # delete: highlight the stamped building under the mouse
+            self.ghost.show(False)
+            self._box(self.hbox, ix["row"][sid] if sid else None)
+            self.stamp_info = "delete %s" % sid if sid else "no stamped building under the mouse"
+            plan = None
+        else:
+            self.hbox.show(False)
+            plan = self._stamp_plan(p, ix, a)
+            self._stamp_draw(plan)
+        msg = None
+        if reason == R.Start and dev.isLeftButton():
+            self.road_press = True
+        elif reason in (R.Changed, R.Picked) and (self.road_press or reason == R.Picked):
+            self.road_press = False
+            if ctrl and sid:
+                m.authored_remove_stamp(a, sid)
+                self._write(a, "Delete Stamp")
+                self.hbox.show(False)
+                msg = "Metropolaris: stamped building %s deleted." % sid
+            elif plan is not None and plan["hits"] and not self.node.evalParm("ia_stamp_overlap"):
+                msg = ("Metropolaris Building Stamp: it would overlap %s (turn on Allow Overlap to place it anyway)."
+                       % ", ".join(plan["hits"][:3]))
+            elif plan is not None:
+                s = plan["spec"]
+                new = m.authored_add_stamp(a, plan["x"], plan["z"], plan["yaw"], w=s["w"], d=s["d"], h=s["h"],
+                                           fam=s.get("fam", "block"), model=s.get("model", ""), size=s.get("size", 30.0))
+                self._write(a, "Building Stamp")
+                msg = "Metropolaris: %s placed (%s)." % (new, s["label"])
+                self._stamp_draw(self._stamp_plan(p, self._index(), a))  # the next one (sequential / random pick)
+        self._overlays()
+        self._hud()
+        if msg:  # after the HUD, which sets the prompt line to the mode's hints
+            self.scene_viewer.setPromptMessage(msg)
+        return True
+
+    @guarded
+    def onMouseWheelEvent(self, kwargs):
+        dev = kwargs["ui_event"].device()
+        sign = 1 if dev.mouseWheel() > 0 else -1 if dev.mouseWheel() < 0 else 0
+        if sign and self._mode() == "stamp" and (dev.isCtrlKey() or dev.isShiftKey()):
+            n = self.node
+            if dev.isCtrlKey():
+                n.parm("ia_stamp_rot").set((n.evalParm("ia_stamp_rot") + 15 * sign + 180) % 360 - 180)
+            elif n.parm("ia_stamp_src").evalAsString() == "model":
+                self._set("ia_stamp_size", n.evalParm("ia_stamp_size") * 1.1 ** sign, 4.0, 300.0)
+            else:
+                for k, lo, hi in (("ia_stamp_w", 4.0, 200.0), ("ia_stamp_d", 4.0, 200.0), ("ia_stamp_h", 3.0, 600.0)):
+                    self._set(k, n.evalParm(k) * 1.1 ** sign, lo, hi)
+            self._stamp_draw(self._stamp_plan(self.stamp_p, self._index(), self._authored()))
+            self._hud()
+            return True
+        if not sign or self._mode() not in BRUSH:
+            return False
+        if dev.isShiftKey():
+            self._set("ia_radius", self.node.evalParm("ia_radius") * 1.1 ** sign, 1.0, 2000.0)
+        elif dev.isCtrlKey() and self._mode() == "sculpt":
+            self._set("ia_sculpt_amount", self.node.evalParm("ia_sculpt_amount") * 1.1 ** sign, .1, 100.0)
+        elif dev.isCtrlKey():
+            self._set("ia_strength", self.node.evalParm("ia_strength") + .05 * sign, .05, 1.0)
+        else:
+            return False
+        self._hud()
+        return True
+
+    @guarded
+    def onKeyEvent(self, kwargs):
+        dev = kwargs["ui_event"].device()
+        key = dev.keyString()
+        if self._mode() in POINTS:
+            if key in ("Enter", "Return"):
+                self._road_finish()
+                self._hud()
+                return True
+            if key in ("Backspace", "BackSpace") and self.road_pts:
+                self.road_pts.pop()
+                self._road_draw(None)
+                self._hud()
+                return True
+            if key in ("Esc", "Escape") and self.road_pts:
+                self._road_clear()
+                self.scene_viewer.setPromptMessage("Metropolaris: road cancelled.")
+                self._hud()
+                return True
+        if self._mode() == "emitter" and key in ("Delete", "Del", "Backspace", "BackSpace"):
+            if not self._emitter_delete():  # used up either way: passed on, Houdini would delete the selected node
+                self.scene_viewer.setPromptMessage("Metropolaris: select an emitter (click it) to delete it.")
+            return True
+        if key in ("Esc", "Escape") and self.stroke is not None:
+            self.stroke = None
+            self.marks.show(False)
+            self.drawn_key = None
+            self._overlays()
+            self.scene_viewer.setPromptMessage("Metropolaris: stroke cancelled.")
+            return True
+        for mode in LIVE:
+            if key_is(kwargs, key, mode):
+                self.node.parm("ia_mode").set(mode)
+                self._road_clear()
+                self.ring.show(False)
+                self.hbox.show(False)
+                self._overlays(force=True)
+                self._hud()
+                self._handle(force=True)
+                return True
+        mode, n = self._mode(), self.node
+        if mode in ("zone", "district") and len(key) == 1 and key.isdigit() and 1 <= int(key) <= len(self._m().ZONES):
+            n.parm("ia_zone" if mode == "zone" else "dp_zone").set(int(key) - 1)
+        elif mode == "style" and len(key) == 1 and key.isdigit() and 1 <= int(key) <= len(self.node.parm("ia_style").menuItems()):
+            n.parm("ia_style").set(int(key) - 1)
+        elif mode == "sculpt" and len(key) == 1 and key.isdigit() and 1 <= int(key) <= len(n.parm("ia_sculpt_op").menuItems()):
+            n.parm("ia_sculpt_op").set(int(key) - 1)
+        elif mode in BRUSH and key in ("[", "]"):
+            self._set("ia_radius", n.evalParm("ia_radius") * (1.1 if key == "]" else 1 / 1.1), 1.0, 2000.0)
+        elif mode in ("height", "density") and key in ("-", "_", "=", "+"):
+            self._set("ia_strength", n.evalParm("ia_strength") + (.05 if key in ("=", "+") else -.05), .05, 1.0)
+        else:
+            return False
+        self._hud()
+        return True
+
+
+def createViewerStateTemplate():
+    """Mandatory entry point: the state template of the city node (Solaris)."""
+    global STATE_NAME
+    STATE_NAME = kwargs["type"].definition().sections()["DefaultState"].contents().strip()
+    template = hou.ViewerStateTemplate(STATE_NAME, "Metropolaris Interactive", hou.lopNodeTypeCategory())
+    template.bindFactory(CityState)
+    template.bindIcon("MISC_paint")
+    template.bindHandle("xform", HANDLE)  # 1.26 Edit Building: shown by CityState._handle
+    try:
+        import viewerstate.utils as su
+        defs = hou.PluginHotkeyDefinitions()
+        for mode in LIVE:
+            su.defineHotkey(defs, STATE_NAME, mode, KEYS[mode], LABELS[mode], "Metropolaris Interactive Mode: " + LABELS[mode],
+                            hou.lopNodeTypeCategory())
+        template.bindHotkeyDefinitions(defs)
+    except Exception:
+        pass
+    return template

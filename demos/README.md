@@ -1,0 +1,32 @@
+﻿# Demo scenes
+
+Houdini 22 scenes, each with the city node at `/stage/Metropolaris` (or `/stage/city`). They find the HDAs through the
+package described in the [README](../README.md#install), and the buildings, fixtures and assets one folder up (`$HIP/../`).
+Scenes write their caches to `demos/cache/`, which git ignores.
+
+| Scene | What it shows |
+|---|---|
+| `metropolaris_manhattan.hip` | lower and mid Manhattan, 21,263 buildings from the 36 generated buildings of `buildings/manhattan`; see [docs/MANHATTAN.md](../docs/MANHATTAN.md) |
+| `metropolaris_variation.hip` | Density 1.5, random skyscraper heights, turned residential blocks, varied trees, ads at 0.6, dusk (the Variation tab) |
+| `metropolaris_blueprint.hip` | a master plan on the Blueprint map: cells, areas, a custom shape, districts, roads, a lake, parks, building edits, cameras |
+| `metropolaris_build.hip` | the Blueprint's Build stage: palettes, populate, art direction, dressing |
+| `metropolaris_waterfront.hip` | a waterfront block with a pinned shop at dusk, ready to publish, widen the avenue and republish |
+| `metropolaris_atmosphere.hip` | industrial smog at dusk, an animated shot |
+| `metropolaris_convert.hip` | Convert To Blueprint on an OpenStreetMap plan of Dotonbori |
+| `metropolaris_deploy.hip` | Deploy: Library assets matched to the buildings |
+| `metropolaris_direct.hip` | Deploy Asset by dragging a Library asset onto a building |
+| `metropolaris_city.hip` | the built-in demo plan |
+| `metropolaris_showcase.hip` | buildings made with the Building HDA in a city |
+| `metropolaris_sopplan.hip` | a plan drawn as SOP curves |
+| `metropolaris_dotonbori.hip` | a study of Dotonbori, Osaka, from OpenStreetMap |
+| `metropolaris_bank.hip` | the Building Bank: houses and industry from the Building HDA |
+| `metropolaris_tags.hip` | tagged assets placed by their tags |
+| `metropolaris_tiles.hip` | the same city at 250, 500 and 1000 m tiles |
+| `metropolaris_lod.hip` | level of detail by distance |
+| `metropolaris_polygon.hip` | a hexagon-shaped city with 12 spokes |
+| `metropolaris_roads.hip` | Road Draw: a diagonal avenue, a bypass and a service lane on a grid |
+| `metropolaris_districtpaint.hip` | an empty grid city for District Paint (Districts tab) |
+| `metropolaris_stamps.hip` | Building Stamp: a landmark tower, setback towers and a factory |
+| `metropolaris_styles.hip` | Architecture Paint: a Paris quarter, a Tokyo strip and a Gulf corner on a Manhattan grid |
+| `metropolaris_overrides.hip` | Override and rule presets: the Downtown preset with taller commercial rules |
+| `metropolaris_terrain.hip` | Terrain Sculpt: a hill, a terraced slope and a lake basin |

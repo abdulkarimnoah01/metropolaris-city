@@ -1,0 +1,246 @@
+// Copied from NIMBUS v0.1.0 (src/vex/nimbus_shape.vfl), extended for Metropolaris 1.28.
+// NIMBUS shaping kernel (Volume Wrangle on the sparse "density" carrier grid).
+// Input 0: fog carrier (topology = source SDF band + interior)
+// Input 1: source SDF ("surface"), or the incoming VDB in VDB mode
+// Input 2: carve SDF named "carve" (optional) merged with the Metropolaris 2D rasters atmo_ground, atmo_mask, atmo_pool
+//          (one voxel thick around y = 0, sampled at the voxel's x, z)
+// Input 3: source geometry (unpadded bounds for profiles and falloffs)
+// All channel paths are relative to the NIMBUS asset ("../").
+
+// Band parameters are packed in a float array (snippets cannot declare structs):
+// 0 on, 1 type, 2 amp, 3 size, 4 rough, 5 lac, 6 contrast, 7 warp, 8 speed, 9 oct, 10 seed, 11 blend
+
+// Signed basis noise in roughly [-1, 1].
+float nb_basis(vector4 p; int type) {
+    if (type == 1) return xnoise(p) * 2.0 - 1.0;                 // simplex
+    if (type == 2) {                                             // worley / cellular puffs
+        int s; float f1, f2;
+        wnoise(p, s, f1, f2);
+        return 1.0 - 2.0 * clamp(f1, 0.0, 1.0);
+    }
+    float n = noise(p) * 2.0 - 1.0;                              // perlin
+    if (type == 3) return 1.0 - 2.0 * abs(n) * 1.6;             // billow (inverted abs)
+    if (type == 4) { float r = 1.0 - abs(n) * 1.6; return 2.0 * r * r - 1.0; } // ridged
+    return n * 1.6;
+}
+
+// Octaves representable on this grid: wavelength size/lac^k must stay >= 2 voxels.
+int nb_octaves(float size; int oct; float lac; float vs) {
+    float ratio = size / max(2.0 * vs, 1e-6);
+    if (ratio < 1.0) return 0;
+    int kmax = int(floor(log(ratio) / log(max(lac, 1.01)))) + 1;
+    return clamp(min(oct, kmax), 0, 12);
+}
+
+float nb_eval(float b[]; vector bdir; vector boff; vector P; float t; float vs; int gseed) {
+    int oct = nb_octaves(b[3], int(b[9]), b[5], vs);
+    if (oct < 1) return 0.0;
+    vector dir = max(bdir, {0.001, 0.001, 0.001});
+    vector p = P / (b[3] * dir) + boff + (vector(random(set(float(gseed), b[10], 7.0))) - 0.5) * 1000.0;
+    if (b[7] > 0.0) {
+        vector w = vector(noise(p * 0.5 + {11.3, 5.1, 2.7})) - 0.5;
+        p += w * (2.0 * b[7]);
+    }
+    float tt = t * b[8];
+    int type = int(b[1]);
+    float sum = 0.0, amp = 1.0, norm = 0.0;
+    vector4 q = set(p.x, p.y, p.z, tt);
+    for (int i = 0; i < oct; i++) {
+        sum += amp * nb_basis(q, type);
+        norm += amp;
+        amp *= b[4];
+        q *= b[5];
+        q.w = tt * (1.0 + i);           // decorrelated evolution per octave, continuous in time
+    }
+    float n = sum / max(norm, 1e-6);
+    return clamp(n * b[6], -1.0, 1.0);
+}
+
+float nb_blend(float a; float b; int mode) {
+    if (mode == 1) return a * (1.0 + b);
+    if (mode == 2) return max(a, b);
+    if (mode == 3) return min(a, b);
+    if (mode == 4) return a - abs(b);
+    return a + b;
+}
+
+// ---- parameters (constant channel names so VEX can hoist them) ----
+float b0[] = array(chf("../n0_enable"), chf("../n0_type"), chf("../n0_amp"), chf("../n0_size"),
+                     chf("../n0_rough"), chf("../n0_lac"), chf("../n0_contrast"), chf("../n0_warp"),
+                     chf("../n0_speed"), chf("../n0_oct"), chf("../n0_seed"), 0);
+vector b0dir = chv("../n0_dir"), b0off = chv("../n0_offset");
+float b1[] = array(chf("../n1_enable"), chf("../n1_type"), chf("../n1_amp"), chf("../n1_size"),
+                     chf("../n1_rough"), chf("../n1_lac"), chf("../n1_contrast"), chf("../n1_warp"),
+                     chf("../n1_speed"), chf("../n1_oct"), chf("../n1_seed"), chf("../n1_blend"));
+vector b1dir = chv("../n1_dir"), b1off = chv("../n1_offset");
+float b2[] = array(chf("../n2_enable"), chf("../n2_type"), chf("../n2_amp"), chf("../n2_size"),
+                     chf("../n2_rough"), chf("../n2_lac"), chf("../n2_contrast"), chf("../n2_warp"),
+                     chf("../n2_speed"), chf("../n2_oct"), chf("../n2_seed"), chf("../n2_blend"));
+vector b2dir = chv("../n2_dir"), b2off = chv("../n2_offset");
+
+int   atype  = chi("../atype");      // 0 cloud, 1 fog, 2 smoke, 3 haze
+int   src    = chi("../srctype");    // 4 = existing VDB
+int   method = (src == 1) ? chi("../geomethod") : 0;  // 0 solid, 1 shell, 2 exterior, 3 interior, 4 distance ramp
+int   gseed  = chi("../seed");
+float soft   = max(ch("../softness"), 1e-4);
+float env    = max(ch("../envelope"), 1e-4);
+float detail = ch("../detail");
+float t      = ch("../anim_time");
+float vs     = volumevoxeldiameter(0, "density") / sqrt(3.0);
+// Metropolaris 1.28 extensions: terrain conformity and pooling, the city density mask, plume dissipation
+int   ki = nametoprim(2, "carve"), gi = nametoprim(2, "atmo_ground"), mi = nametoprim(2, "atmo_mask"), oi = nametoprim(2, "atmo_pool");
+vector pq = set(v@P.x, 0.0, v@P.z);
+float pfade = ch("../plume_fade");
+float pu = 0.0;                                            // position along the source curve (0 base, 1 end)
+if (pfade > 0.0 && npoints(3) > 0) pu = point(3, "curveu", nearpoint(3, v@P));
+float lw = 1.0;                                            // LOD tier weight: crossfade by distance to the camera path
+if (chi("../lod_on")) {
+    float cp[] = detail(3, "atmo_campath");
+    float dmin = 1e30;
+    for (int i = 0; i + 2 < len(cp); i += 3) dmin = min(dmin, distance(v@P, set(cp[i], cp[i + 1], cp[i + 2])));
+    float ov = max(ch("../lod_overlap"), 1e-3) * 0.5, ln = ch("../lod_near"), lf = ch("../lod_far");
+    lw = (ln > 0.0 ? smooth(ln - ov, ln + ov, dmin) : 1.0) * (1.0 - smooth(lf - ov, lf + ov, dmin));
+    if (lw <= 0.0) { f@density = 0.0; return; }
+}
+
+// Formation axis: up for cloud/fog/haze, rise direction for smoke.
+vector axis = {0, 1, 0};
+if (atype == 2) axis = normalize(chv("../rise_dir") + {0, 1e-6, 0});
+
+vector bmin, bmax;
+getbbox(3, bmin, bmax);
+vector bc = (bmin + bmax) * 0.5;
+float  ext = max(0.5 * dot(abs(axis), bmax - bmin), 1e-4);
+float  h = clamp(fit(dot(v@P - bc, axis), -ext, ext, 0.0, 1.0), 0.0, 1.0);
+
+// Noise domain: wind translation (+ smoke rise drift), smoke stretch along axis.
+vector wind = normalize(chv("../wind_dir") + {1e-6, 0, 0}) * ch("../wind_speed");
+vector Pn = v@P - wind * t;
+if (atype == 2) {
+    Pn -= axis * ch("../rise_speed") * t;
+    float st = max(ch("../stretch"), 0.05);
+    Pn -= axis * dot(Pn, axis) * (1.0 - 1.0 / st);
+    float curl = ch("../curl");
+    b0[7] += curl; b1[7] += curl;
+}
+
+// ---- macro / meso displacement (metres) ----
+int on0 = b0[0] > 0.5, on1 = b1[0] > 0.5, on2 = b2[0] > 0.5;
+float n0 = on0 ? nb_eval(b0, b0dir, b0off, Pn, t, vs, gseed) : 0.0;
+float disp = on0 ? b0[2] * n0 : 0.0;
+float mesoamp = on1 ? b1[2] * detail : 0.0;
+if (pfade > 0.0) { disp *= 1.0 + pu; mesoamp *= 1.0 + pu; }  // wisps grow as the plume thins
+if (atype == 2) { float g = lerp(0.5, 1.5, h); disp *= g; mesoamp *= g; }  // smoke turbulence grows with height
+
+float sdf = (src != 4) ? volumesample(1, 0, v@P) : 0.0;
+if (atype == 2) sdf -= ch("../expansion") * h;           // smoke widens along the rise axis
+
+// Early out: voxel stays outside even if meso pushes fully outward.
+if (src != 4 && method == 0 && sdf - disp - abs(mesoamp) > 0.0) {
+    f@density = 0.0;
+    return;
+}
+
+float n1 = 0.0;
+if (on1 && mesoamp != 0.0) {
+    n1 = nb_eval(b1, b1dir, b1off, Pn, t, vs, gseed);
+    disp = nb_blend(disp, mesoamp * n1, int(b1[11]));
+}
+float d = sdf - disp;
+
+// ---- SDF -> density conversion ----
+float base = 0.0;
+if (src == 4) {
+    base = max(f@density, 0.0) * clamp(1.0 + disp / soft, 0.0, 1.0);
+} else if (method == 1) {                                  // surface shell
+    base = 1.0 - smooth(max(env - soft, 0.0), env, abs(d));
+} else if (method == 2) {                                  // exterior envelope
+    float ie = min(soft, env * 0.25);
+    base = smooth(0.0, ie, d) * (1.0 - smooth(max(env - soft, 0.0), env, d));
+} else if (method == 3) {                                  // interior envelope
+    float ie = min(soft, env * 0.25);
+    base = smooth(0.0, ie, -d) * (1.0 - smooth(max(env - soft, 0.0), env, -d));
+} else if (method == 4) {                                  // distance ramp
+    base = chramp("../distramp", clamp(fit(d, -env, env, 0.0, 1.0), 0.0, 1.0));
+} else {                                                   // solid fill
+    base = smooth(0.0, soft, -d);
+}
+if (base <= 0.0) { f@density = 0.0; return; }
+
+float dens = base * chramp("../profile", h);
+
+// ---- formation shape ----
+if (atype == 0) {                                          // CLOUD
+    float cov = ch("../coverage");
+    if (cov < 1.0) dens *= smooth(1.0 - 2.0 * cov - 0.25, 1.0 - 2.0 * cov + 0.25, n0);
+    float fl = ch("../base_flatten");
+    if (fl > 0.0) {
+        float yb = bmin.y + fl * (bmax.y - bmin.y) * 0.5;
+        dens *= smooth(yb, yb + soft, v@P.y);
+    }
+    float n1u = fit(n1, -1.0, 1.0, 0.0, 1.0);
+    dens *= 1.0 - ch("../variation") * n1u;
+    dens *= 1.0 - ch("../cavities") * smooth(0.55, 0.85, n1u);
+}
+
+// ---- micro erosion: only where density is below the solid interior ----
+if (on2 && dens > 0.0 && dens < 0.999) {
+    float n2u = fit(nb_eval(b2, b2dir, b2off, Pn, t, vs, gseed), -1.0, 1.0, 0.0, 1.0);
+    float er = b2[2] * detail;
+    int bl2 = int(b2[11]);
+    if (bl2 == 1)      dens *= lerp(1.0, n2u, er);
+    else if (bl2 == 0) dens += er * (n2u - 0.5) * dens * (1.0 - dens);
+    else if (bl2 == 2) dens = max(dens, er * n2u * dens);
+    else if (bl2 == 3) dens = min(dens, lerp(dens, n2u, er));
+    else {                  // erode: remap the shape by edge-weighted noise
+        float e = er * n2u * (1.0 - dens);
+        dens = max(dens - e, 0.0) / max(1.0 - e, 1e-4);
+    }
+}
+
+// ---- multiplicative falloffs (after erosion so thin densities are not erased) ----
+if (atype == 1 || atype == 3) {                     // FOG / HAZE
+    int ton = chi("../terrain_on") && gi >= 0;
+    float above = v@P.y - (ton ? volumesample(2, gi, pq) : ch("../ground_y"));
+    if (ton && above < -vs) dens = 0.0;                    // inside the ground
+    above = max(above, 0.0);
+    dens *= exp(-above / max(ch("../falloff_h"), 1e-3));
+    float hh = ton ? clamp(above / max(ch("../terrain_h"), 1e-3), 0.0, 1.0) : h;
+    dens *= 1.0 - smooth(0.55, 1.0, hh);                   // fade out before the layer top: no flat lid
+    if (ton && oi >= 0) dens *= 1.0 + ch("../pool") * volumesample(2, oi, pq);  // low ground, water, streets
+    float patch = ch("../patchiness");
+    if (patch > 0.0) dens *= lerp(1.0, smooth(-0.35, 0.45, n0), patch);
+    float lay = ch("../layering");
+    if (lay > 0.0) {
+        float sp = max(ch("../layer_spacing"), 1e-3);
+        dens *= 1.0 - lay * 0.5 * (1.0 + sin(2.0 * M_PI * (v@P.y / sp + 0.35 * n1)));
+    }
+} else if (atype == 2) {                                   // SMOKE
+    dens *= exp(-ch("../dissipation") * 4.0 * h);
+    if (pfade > 0.0) dens *= pow(max(1.0 - pu, 0.0), pfade);  // fades into wisps by the end of the curve
+}
+
+// ---- spatial masks ----
+if (chi("../hmask_enable")) {
+    float hs = max(ch("../hmask_soft"), 1e-4);
+    dens *= smooth(ch("../hmask_min"), ch("../hmask_min") + hs, v@P.y)
+          * (1.0 - smooth(ch("../hmask_max") - hs, ch("../hmask_max"), v@P.y));
+}
+if (chi("../bmask_enable")) {
+    vector c = chv("../bmask_center"), hsz = chv("../bmask_size") * 0.5;
+    vector q = abs(v@P - c) - hsz;
+    float bd = length(max(q, {0, 0, 0})) + min(max(q.x, max(q.y, q.z)), 0.0);
+    dens *= 1.0 - smooth(-max(ch("../bmask_soft"), 1e-4), 0.0, bd);
+}
+if (chi("../mask_on") && mi >= 0) dens *= clamp(volumesample(2, mi, pq), 0.0, 1.0);  // the city density
+if (chi("../carve_enable") && ki >= 0) {
+    float cs = volumesample(2, ki, v@P);
+    float cf = smooth(0.0, max(ch("../carve_soft"), 1e-4), cs);
+    dens *= chi("../carve_invert") ? (1.0 - cf) : cf;
+}
+
+// ---- density shaping and safety ----
+dens = pow(max(dens, 0.0), max(ch("../gamma"), 0.01)) * ch("../density");
+dens = min(dens, ch("../dmax"));
+if (!isfinite(dens) || dens < 0.0) dens = 0.0;
+f@density = dens * lw;

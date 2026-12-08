@@ -1,0 +1,24 @@
+{
+  "type": "FeatureCollection",
+  "metropolaris": {"crs": "local_m", "note": "Hand-authored demo plan. Coordinates are [east, north, elevation] in metres."},
+  "features": [
+    {"type": "Feature", "properties": {"id": "boundary", "kind": "boundary"},
+     "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [500, 0], [500, 250], [0, 250], [0, 0]]]}},
+    {"type": "Feature", "properties": {"id": "meridian_ave", "kind": "road", "class": "primary", "width": 14, "name": "Meridian Avenue"},
+     "geometry": {"type": "LineString", "coordinates": [[10, 125], [120, 125], [250, 125], [380, 125], [490, 125]]}},
+    {"type": "Feature", "properties": {"id": "west_st", "kind": "road", "class": "secondary", "name": "West Street"},
+     "geometry": {"type": "LineString", "coordinates": [[120, 10], [120, 125], [120, 240]]}},
+    {"type": "Feature", "properties": {"id": "east_st", "kind": "road", "class": "secondary", "name": "East Street"},
+     "geometry": {"type": "LineString", "coordinates": [[380, 10], [380, 45], [380, 125], [380, 240]]}},
+    {"type": "Feature", "properties": {"id": "cut_diagonal", "kind": "road", "class": "residential", "name": "The Cut"},
+     "geometry": {"type": "LineString", "coordinates": [[120, 240], [250, 125]]}},
+    {"type": "Feature", "properties": {"id": "skyway", "kind": "road", "class": "motorway", "level": 1, "bridge": "yes", "name": "Skyway"},
+     "geometry": {"type": "LineString", "coordinates": [[300, 10, 0], [300, 60, 9], [300, 125, 9], [300, 190, 9], [300, 240, 0]]}},
+    {"type": "Feature", "properties": {"id": "footbridge", "kind": "walkway", "level": 1, "name": "Meridian Footbridge"},
+     "geometry": {"type": "LineString", "coordinates": [[200, 100, 6], [200, 150, 6]]}},
+    {"type": "Feature", "properties": {"id": "core", "kind": "anchor", "height": 140, "radius": 150},
+     "geometry": {"type": "Point", "coordinates": [330, 180]}},
+    {"type": "Feature", "properties": {"id": "west_cluster", "kind": "anchor", "height": 70, "radius": 80},
+     "geometry": {"type": "Point", "coordinates": [90, 60]}}
+  ]
+}

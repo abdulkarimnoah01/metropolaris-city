@@ -1,0 +1,117 @@
+<p align="center"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/metropolaris_logo_dark.png">
+  <img src="docs/images/metropolaris_logo.png" alt="Metropolaris - Procedural City System" width="320">
+</picture></p>
+
+# Metropolaris
+
+Procedural cities for Houdini Solaris. Two digital assets, one USD city: streets, districts, parcels, buildings, street
+life, lighting and atmosphere, planned on a map or drawn in the viewport, from a street grid or from real OpenStreetMap data.
+
+![Midtown Manhattan from the air, the Empire State Building in the centre](docs/images/manhattan_hero.webp)
+
+*Lower and mid Manhattan, 21,263 buildings, rendered in Karma from one Solaris scene.*
+*Buildings: the KitBash3D Manhattan kit (not included). The streets, parks, districts and the 36 extra buildings are generated.*
+
+## Case study: Manhattan
+
+The Battery to 120th Street, from OpenStreetMap, built with the city HDA and native Solaris nodes only (no Python LOP in the scene).
+
+| | |
+|---|---|
+| Buildings | 21,263, every one visible, 0 placeholders |
+| Landmarks | 7 at their real sites (Empire State Building at 431 m, Grand Central, Madison Square Garden, the Met, ...) |
+| Park trees | 93,315 |
+| Render, from the aerial camera | 865 M triangles instead of 9,649 M for the full models, the kit's textures still show |
+| Viewport | 2.5 M triangles for the buildings (the full kit would be 24.7 M) |
+| Cook | about 30 s once the level-of-detail files exist; 9 to 14 s for a massing or street edit |
+
+- **Run it without the kit:** [`demos/metropolaris_manhattan.hip`](demos/metropolaris_manhattan.hip) is the same plan and the same
+  districts with the 36 generated pre-war buildings in [`buildings/manhattan`](buildings/manhattan): 21,263 buildings,
+  1.4 M viewport triangles.
+- **The method and the measurements:** [docs/MANHATTAN_CASE_STUDY.md](docs/MANHATTAN_CASE_STUDY.md).
+- **Build it yourself, step by step** (plan from OpenStreetMap, the kit as a tagged library, the scene): [docs/MANHATTAN.md](docs/MANHATTAN.md).
+
+## What is inside
+
+- **Metropolaris City** (`metropolaris::city::1.33`, Solaris LOP): a tiled USD city from a street pattern, drawn curves, a
+  GeoJSON file or a Blueprint. Terrain, zoning, parcels, buildings, street dressing, utilities, lookdev, atmosphere, camera
+  culling and level of detail, versioned publishes.
+- **Metropolaris Building** (`metropolaris::building::1.33`, SOP): a detailed building from native SOP nodes and one VEX
+  wrangle, exported as a USD model for the city's Asset Library.
+
+Highlights of the current version (1.33):
+
+- **Blueprint**: plan a city on a map, buildings first: boundary, districts, roads, lakes and parks, buildings, cameras, assets, publish.
+- **Interactive Mode**: draw roads, paint districts and density, stamp buildings, edit a building, all in the viewport.
+- **Density and Variation**: Density from 0 to 3 for the whole city and per district; random or fixed heights per district;
+  turned buildings that stay inside their lot; scale and rotation variation for trees, furniture, vehicles, people and lights.
+- **Asset Library**: your USD buildings with one category and one type each, deployed onto the city with *Match* or *Refill*, or dragged onto a building.
+- **Map window**: search a place, drag a rectangle, get its streets, buildings, parks and water from OpenStreetMap.
+- **Lookdev and Atmosphere**: day, dusk, night, haze, clay and a zone plan; volumetric smog, fog and clouds; a master switch to use your own lights.
+- **Light to use**: level of detail by size on screen, viewport proxies, merged instancers, tile caches.
+
+Every tab, tool and parameter is in [docs/REFERENCE.md](docs/REFERENCE.md); what each release added is in [docs/CHANGELOG.md](docs/CHANGELOG.md).
+
+## Install
+
+Needs Houdini 22.0.368 (Houdini 20.5.445 has its own build in `h20.5/otls`). No other dependencies: numpy and pxr come with Houdini.
+
+**From a clone** (the Update button then pulls with git):
+
+```powershell
+git clone https://github.com/abdulkarimnoah01/metropolaris-city.git
+cd metropolaris-city
+$p = "$env:USERPROFILE\Documents\houdini22.0\packages"; New-Item -Force -ItemType Directory $p | Out-Null
+'{"hpath": "' + ((Get-Location).Path -replace '\\','/') + '"}' | Set-Content "$p\metropolaris.json"
+```
+
+This puts the repository on Houdini's path, so `otls/` loads. For Houdini 20.5 use `houdini20.5\packages` and add `/h20.5` to the path.
+
+**From a release:** unpack `Metropolaris-<version>.zip` from the Releases page and run *Install Metropolaris.cmd*. It writes the same
+kind of package and adds a **Metropolaris** menu.
+
+Restart Houdini, open a Solaris network, press Tab and type *Metropolaris*.
+
+## Try it
+
+Open any scene in [`demos/`](demos) (Houdini 22). Select `/stage/Metropolaris` and open its tabs. Start with:
+
+| Scene | What it shows |
+|---|---|
+| [`metropolaris_manhattan.hip`](demos/metropolaris_manhattan.hip) | lower and mid Manhattan, 21,263 buildings |
+| [`metropolaris_variation.hip`](demos/metropolaris_variation.hip) | Density above 1, random skyscraper heights, turned blocks, varied trees, ads at 0.6, dusk |
+| [`metropolaris_blueprint.hip`](demos/metropolaris_blueprint.hip) | a master plan drawn on the Blueprint map |
+| [`metropolaris_atmosphere.hip`](demos/metropolaris_atmosphere.hip) | industrial smog at dusk, an animated shot |
+
+All 24 scenes are listed in [demos/README.md](demos/README.md).
+
+## Repository layout
+
+```
+otls/            the two HDAs of the current version (Houdini 22); h20.5/otls/ for Houdini 20.5
+demos/           the demo scenes
+src/             the generator (metropolaris.py), the Library and Map panels, the viewport state, the updater
+tools/           build scripts for the HDAs and the release, the Manhattan tools
+buildings/       generated USD buildings used by the demos (manhattan, houses, industry)
+assets/          tagged demo assets and CSV files
+fixtures/        plans as GeoJSON (Manhattan, Dotonbori, a district fixture)
+rules/           a rule preset
+docs/            reference, Manhattan, plan schema, design decisions, version history
+installer/       the release installer and the Metropolaris menu
+```
+
+## Build from source
+
+Edit `src/` and run `hython tools/build_metropolaris.py` and `hython tools/build_building.py`; never edit an HDA by hand
+(see [docs/REFERENCE.md](docs/REFERENCE.md#build-from-source)). Non-obvious findings are in [docs/DECISIONS.md](docs/DECISIONS.md).
+
+## Credits and data
+
+- Street, park, water and building data in `fixtures/` comes from [OpenStreetMap](https://www.openstreetmap.org/copyright), © OpenStreetMap contributors, ODbL.
+- The KitBash3D Manhattan kit seen in the picture is a paid product of KitBash3D and is not part of this repository.
+- Houdini, Solaris and Karma are products of SideFX; this project needs a Houdini license.
+
+## License
+
+[MIT](LICENSE).

@@ -1,0 +1,7 @@
+*.hda binary
+*.hip binary
+*.png binary
+*.jpg binary
+*.usd binary
+*.cmd text eol=crlf
+*.ps1 text eol=crlf

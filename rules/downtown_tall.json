@@ -1,0 +1,52 @@
+{
+ "metropolaris": "1.18",
+ "metropolaris_rules": 1,
+ "name": "downtown_tall",
+ "parms": {
+  "core_size": 0.35,
+  "farm_ring": 0.15,
+  "industrial_amount": 0.05,
+  "infill": 1,
+  "lot_depth": 34.0,
+  "lot_frontage": 30.0,
+  "lot_method": "parcels",
+  "lot_rows": 6,
+  "max_height": 260.0,
+  "min_height": 20.0,
+  "parcel_fill": 0,
+  "park_amount": 0.06,
+  "park_density": 0.0,
+  "region": "generic",
+  "road_width": 8.0,
+  "sidewalk": 3.0,
+  "skyline_radius": 180.0,
+  "suburb_ring": 0.15,
+  "zone_cell": [
+   200.0,
+   160.0
+  ],
+  "zone_mode": "auto",
+  "zone_noise": 0.35
+ },
+ "version": 1,
+ "zones": {
+  "commercial": {
+   "fam": [
+    "tower",
+    "setback"
+   ],
+   "h": [
+    60,
+    120
+   ]
+  },
+  "residential": {
+   "fp": 1.0,
+   "h": [
+    0.15,
+    0.4
+   ],
+   "rel": true
+  }
+ }
+}
