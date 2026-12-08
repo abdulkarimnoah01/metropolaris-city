@@ -26,7 +26,7 @@ UPDATE_SOURCE = "https://github.com/abdulkarimnoah01/metropolaris-city/releases/
 # builds: Houdini version (major.minor, or major) -> payload folder whose otls/ holds that build ("" = the top level).
 # 22.x uses otls/ (built and tested with 22.0.368); 20.5 has its own build in h20.5/otls (20.5.445); 21.0 is untested.
 HOUDINI = {"min": "20.5", "max_exclusive": "23.0", "builds": {"20.5": "h20.5", "22": ""}}
-PAYLOAD_DIRS = ("otls", "h20.5", "demos", "src", "buildings", "assets", "fixtures", "docs", "rules")  # rules: the demos' rules files
+PAYLOAD_DIRS = ("otls", "h20.5", "demos", "src", "buildings", "assets", "fixtures", "docs", "rules", "textures")  # rules: the demos' rules files; textures: the baked street textures (1.35)
 PAYLOAD_TOOLS = ("tools/manhattan_plan.py", "tools/manhattan_library.py", "tools/manhattan_buildings.py",
                  "tools/build_manhattan.py", "tools/pack_textures.py")  # docs/MANHATTAN.md rebuilds the Manhattan demo with them
 

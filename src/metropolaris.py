@@ -208,13 +208,13 @@ def vary_lot(P, zone, rid, l, l0):
 
 
 # camera distance (m) beyond which a layer is not generated, when a detail camera is set
-LOD_DIST = dict(markings=700, lights=2500, furniture=400, trees=1800, vehicles=900, people=350, rooftop=1000, props=300,
+LOD_DIST = dict(lights=2500, furniture=400, trees=1800, vehicles=900, people=350, rooftop=1000, props=300,
                 facade=1200, roaddetail=300, utilities=1500, signals=1200, cables=800, weathering=900, micro=300,
                 promenade=1500)  # 1.23 11 Dress: lamps, benches and a railing along the water
 DEFAULTS = dict(city_root="/World/City", tile_size=250.0, seed_layout=1, level_height=8.0, road_width=8.0,
                 sidewalk=3.0, deck_thickness=1.0, support_spacing=30.0, lot_frontage=26.0, lot_depth=28.0,
                 lot_rows=6, lot_method="frontage", lay_facades=0, region="generic", min_height=12.0, max_height=120.0, skyline_radius=180.0, seed_massing=1,
-                infill=1, lay_roads=1, lay_lights=1, lay_furniture=1, lay_trees=1, lay_vehicles=1, lay_people=1,
+                infill=1, lay_roads=1, road_wear=.25, lay_lights=1, lay_furniture=1, lay_trees=1, lay_vehicles=1, lay_people=1,
                 lay_rooftop=1, lay_props=1, dens_vehicles=1.0, dens_people=1.0, dens_trees=1.0, dens_furniture=1.0,
                 terrain_relief=0.0, terrain_scale=900.0, seed_terrain=1, lay_water=0, water_level=8.0,
                 lay_utilities=0, lay_roaddetail=0, lay_weathering=0, weather_amount=.5, seed_weather=1, lay_micro=0, atmo_sky=0, atmo_fog=0, fog_visibility=6000.0, fog_height=250.0, fog_color=(.85, .88, .92),
@@ -1533,6 +1533,43 @@ def _ribbon(pts, width, thick, drape=None):
     return P, [4] * (len(idx) // 4), idx
 
 
+def ribbon_uv(pts, width):
+    """1.35: texture coordinates of a street ribbon (_ribbon's L then R vertices). Returns (u, v): u = metres along the centre line at
+    each point (a doubled point repeats it, it never goes back), v = (left edge, right edge) = (+width / 2, -width / 2)."""
+    u = [0.0]
+    for a, b in zip(pts, pts[1:]):
+        u.append(u[-1] + math.hypot(b[0] - a[0], b[2] - a[2]))
+    return u, (width / 2, -width / 2)
+
+
+def _street_primvars(prim, g, cuts, spans):
+    """1.35: what the road material paints a ground street from (a flat ribbon of quads i -> i + 1, face-vertices L_i L_i+1 R_i+1 R_i):
+    st (vertex) = (u, v) in metres; mk_d (faceVarying) = (metres from the start of its stretch between two junction vertices, metres to
+    its end), both after the crossing streets' trim, so a crosswalk lies at a negative value; mk_f = (start is a junction, end is a
+    junction, street width), all 0 where nothing is painted (no stretch, or Sidewalks & Markings off: spans is then empty)."""
+    u, v = ribbon_uv(g["pts"], g["width"])
+    pv = UsdGeom.PrimvarsAPI(prim)
+    pv.CreatePrimvar("st", Sdf.ValueTypeNames.TexCoord2fArray, UsdGeom.Tokens.vertex).Set(
+        Vt.Vec2fArray.FromNumpy(np.asarray([(x, v[0]) for x in u] + [(x, v[1]) for x in u], np.float32)))
+    d, f = [], []
+    for i in range(len(u) - 1):
+        sp = spans.get(max(k for k, c in enumerate(cuts) if c <= i))
+        for x in (u[i], u[i + 1], u[i + 1], u[i]):
+            d.append((x - sp[3], sp[4] - x) if sp else (0.0, 0.0))
+        f += [(float(sp[5]), float(sp[6]), float(g["width"])) if sp else (0.0, 0.0, 0.0)] * 4
+    pv.CreatePrimvar("mk_d", Sdf.ValueTypeNames.Float2Array, UsdGeom.Tokens.faceVarying).Set(Vt.Vec2fArray.FromNumpy(np.asarray(d, np.float32)))
+    pv.CreatePrimvar("mk_f", Sdf.ValueTypeNames.Float3Array, UsdGeom.Tokens.faceVarying).Set(Vt.Vec3fArray.FromNumpy(np.asarray(f, np.float32)))
+
+
+def _road_width(f, default):
+    """(width in metres, where it came from) of a road, rail or walkway feature: the source width, 3.25 m a lane, the class's
+    width (ROAD_WIDTHS), else `default` (3 m for a walkway, 4 m for rail)."""
+    p = f["props"]
+    w, lanes, cls = _num(p.get("width")), _num(p.get("lanes")), ROAD_WIDTHS.get(p.get("highway") or p.get("class"))
+    return ((w, "source") if w else (lanes * 3.25, "inferred:lanes") if lanes else (float(cls), "inferred:class") if cls else
+            ({"walkway": 3.0, "rail": 4.0}.get(f["kind"], default), "inferred:default"))
+
+
 def _boxes(tiers):
     P, idx = [], []
     for w, y0, y1, *off in tiers:
@@ -1626,7 +1663,6 @@ def _tree_instancer(stage, path, inst):
 
 # proxy prototypes: [(mesh, material)], metres, +X forward (vehicles, light arms), Y up
 PROXY = {
-    "stripe": [(_prism([(-.5, .5, 0, 1, -.5, .5)]), "paint")],
     "light": [(_prism([(-.09, .09, 0, 8, -.09, .09), (0, 1.8, 7.8, 7.95, -.06, .06)]), "metal"),
               (_prism([(1.3, 1.95, 7.62, 7.8, -.18, .18)]), "lamp")],
     "hydrant": [(_prism([(-.15, .15, 0, .7, -.15, .15), (-.22, .22, .45, .55, -.08, .08)]), "hydrant")],
@@ -1751,7 +1787,7 @@ def _promenade(rings, P, gy=None, roads=()):
 def _street_scatter(spans, P, zone_at, choice, gy=None):
     """Street-level layers from street spans: sidewalks, markings, lights, furniture, trees, vehicles, people.
     Everything is placed relative to the span (curb offsets, junction clearances) and the area type on each side."""
-    out = {k: [] for k in ("sidewalks", "markings", "lights", "furniture", "trees", "vehicles", "people",
+    out = {k: [] for k in ("sidewalks", "lights", "furniture", "trees", "vehicles", "people",
                            "roaddetail", "utilities", "signals", "cables", "weathering", "micro")}
     age = P["weather_amount"] * REGIONS[P["region"]].get("age", 1.0)
     overhead = "overhead" in REGIONS[P["region"]].get("extras", ())
@@ -1793,16 +1829,7 @@ def _street_scatter(spans, P, zone_at, choice, gy=None):
                 for side in (1, -1):
                     steps = max(1, int(L / 5))
                     out["sidewalks"].append((sid, [at(s0 + L * k / steps, side * (w / 2 + sw / 2), .2)[0] for k in range(steps + 1)]))
-            if w >= 8:  # centre line dashes
-                for k in range(int((L - 3) / 9)):
-                    q, tg = at(s0 + 3 + k * 9, 0, .07)
-                    out["markings"].append(("%s_d%d" % (sid, k), "stripe", q, yaw_of(tg), (3, .02, .15)))
-            for end, sc in ((j0, s0 - sw / 2), (j1, s1 + sw / 2)):  # zebra crossing in the sidewalk band of the crossing street
-                if end and sw > 0:
-                    for k in range(int(w - 1)):
-                        q, tg = at(sc, -w / 2 + .75 + k, .07)
-                        out["markings"].append(("%s_x%d_%d" % (sid, int(sc), k), "stripe", q, yaw_of(tg), (sw * .8, .02, .5)))
-        lights = []
+        lights = []  # 1.35: the lane lines, crosswalks and stop lines are the road material's (_street_primvars), not geometry
         if P["lay_lights"]:
             for side in (1, -1):
                 sp = max(1.0, P["light_spacing"]) * (2 if zone[side] == "farm" else 1)
@@ -1869,8 +1896,6 @@ def _street_scatter(spans, P, zone_at, choice, gy=None):
         if P["lay_roaddetail"]:
             for end, d in ((j1, 1), (j0, -1)):  # stop line across the approaching lanes, before the zebra
                 if end and w >= 6 and sw > 0:
-                    q, tg = at(s1 - 1.2 if d == 1 else s0 + 1.2, d * w / 4, .07)
-                    out["markings"].append(("%s_stop%d" % (sid, d), "stripe", q, yaw_of(tg), (.4, .02, w / 2 - .3)))
                     for side in (1, -1):  # tactile paving where the crossing meets each curb
                         q, tg = at(s1 + sw / 2 if d == 1 else s0 - sw / 2, side * (w / 2 + .6), .2)
                         out["roaddetail"].append(("%s_tp%d_%d" % (sid, d, side), "tactile", q, yaw_of(tg), (1, 1, 1)))
@@ -2133,6 +2158,205 @@ def _facade_mat(kind, R):
     return {"trim": "region_trim" if R.get("trim") else "stone", "roof": "region_roof"}.get(kind, kind)
 
 
+STREET_TEXTURES = ("asphalt_color.png", "asphalt_rough.png", "asphalt_normal.png", "paint_wear.png", "arrows.png")  # textures/street/
+ROAD_TILE = 6.0  # m: one repeat of the asphalt textures
+ARROW_CELLS = 5  # arrows.png: straight, left, right, straight + right, straight + left; a cell is 1.4 m wide and 4.2 m long on the street
+
+
+def street_tex_dir(hda_path=""):
+    """1.35: the folder of the baked street textures (tools/build_street_textures.py): textures/street beside the otls folder of the
+    HDA file (repo, install, or h20.5/otls one level further up) or beside src/. "" when there are none: the road is flat asphalt."""
+    cands, f = [], globals().get("__file__")
+    if hda_path:
+        d = os.path.dirname(os.path.abspath(hda_path))
+        cands += [os.path.join(d, "..", "textures", "street"), os.path.join(d, "..", "..", "textures", "street")]
+    if f:
+        cands.append(os.path.join(os.path.dirname(os.path.abspath(f)), "..", "textures", "street"))
+    for c in cands:
+        if all(os.path.isfile(os.path.join(c, n)) for n in STREET_TEXTURES):
+            return os.path.normpath(c).replace("\\", "/")
+    return ""
+
+
+class _H:
+    """A node output: the shader prim, the output's name and its value type."""
+    __slots__ = ("sh", "name", "typ")
+
+    def __init__(self, sh, name, typ):
+        self.sh, self.name, self.typ = sh, name, typ
+
+
+class _K:
+    """A constant of an explicit value type (colours: Gf.Vec3f is a float3 otherwise)."""
+    __slots__ = ("v", "t")
+
+    def __init__(self, v, t):
+        self.v, self.t = v, t
+
+
+class _MX:
+    """1.35: a MaterialX node graph written as UsdShade shaders under `base`. n(nodedef, type, **inputs) -> the output handle (a list
+    for outs=[(name, type), ...]); an input is a handle (connected), a float, a string, an asset path or a _K. The helpers (add, mul,
+    ge ...) are float nodes; masks are 0 / 1 floats (ge, le, rng), so `and` is mul and `or` is mx_."""
+    F = Sdf.ValueTypeNames.Float
+
+    def __init__(self, stage, base):
+        self.stage, self.base, self.k = stage, base, 0
+
+    def n(self, nd, typ, outs=None, **ins):
+        self.k += 1
+        sh = UsdShade.Shader.Define(self.stage, "%s/%s%d" % (self.base, nd.split("_")[1], self.k))
+        sh.CreateIdAttr(nd)
+        for key, v in ins.items():
+            if isinstance(v, _H):
+                sh.CreateInput(key, v.typ).ConnectToSource(v.sh.ConnectableAPI(), v.name)
+            elif isinstance(v, _K):
+                sh.CreateInput(key, v.t).Set(v.v)
+            else:
+                tn = {float: self.F, int: self.F, str: Sdf.ValueTypeNames.String, Sdf.AssetPath: Sdf.ValueTypeNames.Asset}[type(v)]
+                sh.CreateInput(key, tn).Set(float(v) if tn == self.F else v)
+        hs = [_H(sh, o, t) for o, t in (outs or (("out", typ),))]
+        for h in hs:
+            sh.CreateOutput(h.name, h.typ)
+        return hs[0] if len(hs) == 1 else hs
+
+    def f2(self, nd, a, b):
+        return self.n(nd, self.F, in1=a, in2=b)
+
+    def add(self, a, b):
+        return self.f2("ND_add_float", a, b)
+
+    def sub(self, a, b):
+        return self.f2("ND_subtract_float", a, b)
+
+    def mul(self, a, b):
+        return self.f2("ND_multiply_float", a, b)
+
+    def div(self, a, b):
+        return self.f2("ND_divide_float", a, b)
+
+    def mod(self, a, b):
+        return self.f2("ND_modulo_float", a, b)
+
+    def mx_(self, a, b):
+        return self.f2("ND_max_float", a, b)
+
+    def ab(self, a):
+        return self.n("ND_absval_float", self.F, **{"in": a})
+
+    def fl(self, a):
+        return self.n("ND_floor_float", self.F, **{"in": a})
+
+    def mn(self, a, b):
+        return self.f2("ND_min_float", a, b)
+
+    def cl(self, a, lo, hi):  # min / max rather than ND_clamp_float: its limits are constants in some renderers
+        return self.mn(self.mx_(a, lo), hi)
+
+    def ge(self, a, b):
+        return self.n("ND_ifgreatereq_float", self.F, value1=a, value2=b, in1=1.0, in2=0.0)
+
+    def le(self, a, b):
+        return self.ge(b, a)
+
+    def rng(self, x, lo, hi):
+        return self.mul(self.ge(x, lo), self.le(x, hi))
+
+    def mix(self, bg, fg, t):
+        return self.n("ND_mix_float", self.F, bg=bg, fg=fg, mix=t)
+
+    def vec2(self, a, b):
+        return self.n("ND_combine2_vector2", Sdf.ValueTypeNames.Float2, in1=a, in2=b)
+
+    def split(self, h, k):
+        """The k components of a vector2 / vector3 handle."""
+        names = "xyz"[:k]
+        return self.n("ND_separate%d_vector%d" % (k, k), self.F, outs=[("out" + c, self.F) for c in names], **{"in": h})
+
+    def image(self, path, typ, tc, **kw):
+        nd = {"float": "ND_image_float", "color3": "ND_image_color3", "vector3": "ND_image_vector3"}[typ]
+        h = self.n(nd, {"float": self.F, "color3": Sdf.ValueTypeNames.Color3f, "vector3": Sdf.ValueTypeNames.Float3}[typ],
+                   file=Sdf.AssetPath(path), texcoord=tc, **kw)
+        h.sh.GetInput("file").GetAttr().SetColorSpace("srgb_texture" if typ == "color3" else "raw")
+        return h
+
+
+def _road_material(stage, path, P):
+    """1.35: the street surface. Asphalt from baked tileable textures (colour, roughness, normal) and every marking drawn procedurally
+    from the ribbon's primvars (_street_primvars): st = (metres along, across), mk_d = metres from the start / to the end of the stretch
+    between two junctions, mk_f = (start is a junction, end is a junction, width; 0 = no paint). Lane dividers (dashed), centre line
+    (dashed white, solid double yellow from 12 m), edge lines, stop lines, zebra crossings at the junction ends and lane arrows
+    (arrows.png) before them. Weathering amount wears the paint away (paint_wear.png). Sharp at any distance, no texture memory for lines."""
+    mat = UsdShade.Material.Define(stage, path)
+    mat.GetPrim().SetCustomDataByKey("displayColor", Gf.Vec3f(.1, .1, .11))  # _display_colors: the viewport colour without MaterialX
+    g = _MX(stage, path)
+    F, V2, V3, C3 =Sdf.ValueTypeNames.Float, Sdf.ValueTypeNames.Float2, Sdf.ValueTypeNames.Float3, Sdf.ValueTypeNames.Color3f
+    tex = P.get("street_tex") or street_tex_dir()
+    sw, wear = float(P["sidewalk"]), max(0.0, min(1.0, float(P["road_wear"])))
+    u, v = g.split(g.n("ND_texcoord_vector2", V2), 2)
+    d0, d1 = g.split(g.n("ND_geompropvalue_vector2", V2, geomprop="mk_d"), 2)
+    j0, j1, w = g.split(g.n("ND_geompropvalue_vector3", V3, geomprop="mk_f"), 3)
+    half, av, right = g.mul(w, .5), g.ab(v), g.ge(v, 0.0)  # right: the lanes that run toward the end of the stretch
+    lanes = g.mx_(g.fl(g.add(g.div(half, 3.25), .02)), 1.0)  # per direction; the .02: a width of exactly n lanes must not floor to n - 1 in some samples
+    lw = g.div(half, lanes)  # lane width
+    dash = lambda per, on_: g.le(g.mod(u, per), on_)
+    inner = g.mul(g.ge(d0, 1.8), g.ge(d1, 1.8))  # between the stop lines
+    big = g.ge(w, 12.0)
+    yellow = g.mul(g.mul(big, g.le(g.ab(g.sub(av, .16)), .06)), inner)  # a solid double line on a wide street
+    centre = g.mul(g.mul(g.mul(g.ge(w, 8.0), g.sub(1.0, big)), g.le(av, .08)), dash(9.0, 3.0))  # dashes on a medium one
+    rk = g.fl(g.add(g.div(av, lw), .5))  # the nearest lane line
+    divider = g.mul(g.mul(g.ge(rk, 1.0), g.ge(g.sub(lanes, 1.0), rk)), g.mul(g.le(g.ab(g.sub(av, g.mul(rk, lw))), .075), dash(6.0, 2.0)))
+    edge = g.mul(g.ge(w, 8.0), g.le(g.ab(g.sub(av, g.sub(half, .35))), .075))
+    lines = g.mul(inner, g.mx_(g.mx_(centre, divider), edge))
+    curb = g.le(av, g.sub(half, .3))
+    stop = g.mul(g.ge(w, 6.0), g.mx_(g.mul(g.mul(j1, right), g.mul(g.rng(d1, 1.0, 1.4), curb)),
+                                      g.mul(g.mul(j0, g.sub(1.0, right)), g.mul(g.rng(d0, 1.0, 1.4), curb))))
+    zone = g.mx_(g.mul(j1, g.rng(d1, -.9 * sw, -.1 * sw)), g.mul(j0, g.rng(d0, -.9 * sw, -.1 * sw)))  # past the end of the stretch: the crossing street's sidewalk
+    zebra = g.mul(g.mul(zone, g.le(g.mod(g.add(v, g.sub(half, .5)), 1.0), .5)), g.mul(g.le(av, g.sub(half, .5)), 1.0 if sw > 0 else 0.0))
+    paint = g.mx_(g.mx_(lines, stop), zebra)
+    asphalt, rough, normal = _K(Gf.Vec3f(.08, .08, .09), C3), .7, None
+    if tex:
+        tc = g.vec2(g.div(u, ROAD_TILE), g.div(v, ROAD_TILE))
+        asphalt = g.image("%s/asphalt_color.png" % tex, "color3", tc, uaddressmode="periodic", vaddressmode="periodic")
+        rough = g.image("%s/asphalt_rough.png" % tex, "float", tc, uaddressmode="periodic", vaddressmode="periodic")
+        normal = g.n("ND_normalmap", V3, **{"in": g.image("%s/asphalt_normal.png" % tex, "vector3", tc, uaddressmode="periodic", vaddressmode="periodic")})
+        # arrows before the junction at the end of each lane's direction: the curb lane turns right or goes on, the centre lane left or on
+        df, jf = g.mix(d0, d1, right), g.mix(j0, j1, right)
+        rka = g.cl(g.fl(g.div(av, lw)), 0.0, g.sub(lanes, 1.0))
+        xl = g.sub(av, g.mul(g.add(rka, .5), lw))
+        first, last = g.le(rka, 0.0), g.ge(rka, g.sub(lanes, 1.0))
+        kind = g.mul(g.ge(lanes, 2.0), g.add(g.mul(first, 4.0), g.mul(g.mul(g.sub(1.0, first), last), 3.0)))
+        atlas = g.image("%s/arrows.png" % tex, "float", g.vec2(g.div(g.add(kind, g.div(g.add(xl, .7), 1.4)), float(ARROW_CELLS)),
+                                                                   g.sub(1.0, g.div(g.sub(df, 8.0), 4.2))),
+                        uaddressmode="clamp", vaddressmode="clamp")
+        where = g.mul(g.mul(g.rng(df, 8.0, 12.2), g.le(g.ab(xl), .7)), g.mul(g.mul(jf, g.ge(g.add(d0, d1), 30.0)), g.ge(w, 8.0)))
+        paint = g.mx_(paint, g.mul(where, atlas))
+        worn = g.image("%s/paint_wear.png" % tex, "float", g.vec2(g.mul(u, .2), g.mul(v, .2)), uaddressmode="periodic", vaddressmode="periodic")
+        keep = g.mix(1.0, worn, wear)
+    else:
+        keep = 1.0
+    on = g.ge(w, 1.0)
+    white = g.mul(g.mul(paint, keep), on)
+    yel = g.mul(g.mul(yellow, keep), on)
+    to3 = lambda h: g.n("ND_convert_float_color3", C3, **{"in": h})  # Karma has no ND_mix_color3FA: the mix is a colour
+    col = g.n("ND_mix_color3", C3, bg=asphalt, fg=_K(Gf.Vec3f(.86, .86, .82), C3), mix=to3(white))
+    col = g.n("ND_mix_color3", C3, bg=col, fg=_K(Gf.Vec3f(.88, .66, .08), C3), mix=to3(yel))
+    sh = UsdShade.Shader.Define(stage, path + "/surface")
+    sh.CreateIdAttr("ND_standard_surface_surfaceshader")
+    sh.CreateInput("base", F).Set(1.0)
+    sh.CreateInput("base_color", C3).ConnectToSource(col.sh.ConnectableAPI(), col.name)
+    ro = g.mix(rough, .45, g.mx_(white, yel)) if isinstance(rough, _H) else .7
+    if isinstance(ro, _H):
+        sh.CreateInput("specular_roughness", F).ConnectToSource(ro.sh.ConnectableAPI(), ro.name)
+    else:
+        sh.CreateInput("specular_roughness", F).Set(ro)
+    sh.CreateInput("metalness", F).Set(0.0)
+    if normal is not None:
+        sh.CreateInput("normal", V3).ConnectToSource(normal.sh.ConnectableAPI(), normal.name)
+    mat.CreateSurfaceOutput("mtlx").ConnectToSource(sh.ConnectableAPI(), "out")
+    return mat
+
+
 def _looks(stage, root, top, P):
     look = LOOKS[P["look"]]
     R = REGIONS[P["region"]]
@@ -2147,6 +2371,9 @@ def _looks(stage, root, top, P):
         mats["style_%s_trim" % st] = (RS.get("trim", MATS["stone"][0]), .75, 0, None, None)
         mats["style_%s_roof" % st] = (RS.get("roof", (.3, .32, .35)), .5, .6, None, None)
     for name, (col, rough, metal, ecol, esrc) in mats.items():
+        if name == "road" and P["look"] != "clay":  # 1.35: textured asphalt with procedural paint
+            _road_material(stage, "%s/Looks/road" % root, P)
+            continue
         emit = {"sign": look[5] * P["sign_intensity"], "window": look[6], None: 0.0}[esrc] if P["look_on"] else 0.0  # 1.33 Lookdev off: no glow
         if P["look"] == "clay":
             col, rough, metal = (.5, .5, .5), .7, 0
@@ -2204,7 +2431,7 @@ _LOT_CACHE = {}
 _TILE_CACHE = {}  # one entry: the last authored tiles, for look-only edits
 STATIC_DRESSING = {"StreetLights", "Furniture", "StreetTrees", "Vehicles", "People", "Utilities", "Signals", "Cables", "Micro",
                    "Promenade"}
-LOOK_ONLY = {"look", "look_on", "sign_intensity", "atmo_sky", "atmo_fog", "fog_visibility", "fog_height", "fog_color", "publish_dir",
+LOOK_ONLY = {"look", "look_on", "sign_intensity", "road_wear", "atmo_sky", "atmo_fog", "fog_visibility", "fog_height", "fog_color", "publish_dir",
              "override_layer"}
 # applied by optimize() after the tile caches: changing them reuses the cached tiles
 OPTIMIZE_ONLY = {"cam_on", "cam_prim", "cam_frame", "cam_frustum", "cam_margin", "cam_behind", "cam_behind_keep", "cam_distcull",
@@ -2390,10 +2617,16 @@ def _at(pts, cum, s):
     return (a[0] + (b[0] - a[0]) * u, a[2] + (b[2] - a[2]) * u), ((b[0] - a[0]) / l, (b[2] - a[2]) / l)
 
 
-def _road_spans(lines, sidewalk):
+def _seam_base(g):
+    """The source id of a street cut at a tile seam (osm_import writes '<id>@<i>_<j>' into the feature's src), else None."""
+    src = str(g.get("src") or "")
+    return src.split("@")[0] if "@" in src else None
+
+
+def _road_spans(lines, sidewalk, cuts_out=None):
     """Stretches of ground street between intersections (vertices shared with another ground street), trimmed by
     the crossing streets' half width plus sidewalk. Returns (road, n, cumulative lengths, s0, s1, start is a
-    junction, end is a junction)."""
+    junction, end is a junction). cuts_out (1.35): filled with {street id: the vertex indices the stretches run between}."""
     roads = [g for g in lines if g["kind"] == "road" and not g["elevated"]]
     junc = {}
     for g in roads:
@@ -2423,8 +2656,13 @@ def _road_spans(lines, sidewalk):
         pts, cum = g["pts"], [0.0]
         for a, b in zip(pts, pts[1:]):
             cum.append(cum[-1] + math.hypot(b[0] - a[0], b[2] - a[2]))
-        others = [[v for key, v in junc[(round(q[0], 2), round(q[2], 2))].items() if key != id(g)] for q in pts]
+        seam = _seam_base(g)  # the pieces of one street cut at a tile seam meet end to end: not a junction
+        others = [[v for key, v in junc[(round(q[0], 2), round(q[2], 2))].items()
+                   if key != id(g) and not (seam and _seam_base(v[0]) == seam and i in (0, len(pts) - 1) and v[1] in (0, len(v[0]["pts"]) - 1))]
+                  for i, q in enumerate(pts)]
         cuts = [i for i in range(len(pts)) if i in (0, len(pts) - 1) or others[i]]
+        if cuts_out is not None:
+            cuts_out[g["id"]] = cuts
         for n, (i, j) in enumerate(zip(cuts, cuts[1:])):
             s0 = cum[i] + trim(g, i, others[i])
             s1 = cum[j] - trim(g, j, others[j])
@@ -5278,7 +5516,7 @@ def lot_cells(ix, ids, cell=AUTHORED_CELL):
     return sorted(out)
 
 
-STREET_PATHS = (("markings", "/Transport/Markings"), ("lights", "/Dressing/StreetLights"), ("furniture", "/Dressing/Furniture"),
+STREET_PATHS = (("lights", "/Dressing/StreetLights"), ("furniture", "/Dressing/Furniture"),
                 ("trees", "/Dressing/StreetTrees"), ("vehicles", "/Dressing/Vehicles"), ("people", "/Dressing/People"),
                 ("roaddetail", "/Transport/Details"), ("utilities", "/Dressing/Utilities"), ("signals", "/Dressing/Signals"),
                 ("weathering", "/Transport/Weathering"), ("micro", "/Dressing/Micro"),
@@ -5720,11 +5958,7 @@ def build(stage, feats, P):
         F.append(dict(f, level=lvl, pts=[(x, lvl * P["level_height"] if y is None else y, z) for x, y, z in f["pts"]]))
     for f in F:  # widths first: a drawn road's end joins the road whose asphalt it touches (1.22)
         if f["kind"] in ("road", "rail", "walkway") and len(f["pts"]) > 1:
-            p = f["props"]
-            w, lanes, cls = _num(p.get("width")), _num(p.get("lanes")), ROAD_WIDTHS.get(p.get("highway") or p.get("class"))
-            f["width"], f["wsrc"] = ((w, "source") if w else (lanes * 3.25, "inferred:lanes") if lanes else
-                                     (float(cls), "inferred:class") if cls else
-                                     ({"walkway": 3.0, "rail": 4.0}.get(f["kind"], P["road_width"]), "inferred:default"))
+            f["width"], f["wsrc"] = _road_width(f, P["road_width"])
     if A["roads"] or pedge:  # drawn roads join the ground streets: a shared vertex (a junction) wherever they cross or end on one
         ground = [f for f in F if f["kind"] == "road" and len(f["pts"]) > 1 and max(q[1] for q in f["pts"]) <= .5]
         mine = {i for i, f in enumerate(ground) if str(f.get("src", "")).startswith(("authored:", "proposal:", "park:"))}
@@ -6371,6 +6605,7 @@ def build(stage, feats, P):
                   repr(A["site"].get("parks")),  # 1.22: lawns live under Terrain (lakes are in F already)
                   repr(sorted(DW.items())))  # 1.23 Dress: painted weights thin the static dressing too
     static_hit = not reuse and _TILE_CACHE.get("static_key") == static_key
+    street_spans = {}  # 1.35: ground street id -> {stretch: span}; None -> {id: cut vertices}; made at the first street ribbon
     atmo_lots, atmo_roof = [], []  # 1.28: buildings and rooftop units the atmosphere sources come from
     picks = {}  # 1.23 Populate: lot id -> (asset, source, palette key, no fit, reasons); explain_lot reads it
     if reuse:
@@ -6518,8 +6753,15 @@ def build(stage, feats, P):
             path = "%s/Transport/%s/%s" % (tp, scope, f["id"])
             lift = .06 if f["elevated"] else .06 + _road_lift(f["width"])
             drape = (lambda x, z, lift=lift: gy(x, z) + lift) if hfun and not f["elevated"] else None
-            tag(_mesh(stage, path, *_ribbon([(x, y + lift, z) for x, y, z in f["pts"]], f["width"], thick, drape)), f,
+            tag(rp := _mesh(stage, path, *_ribbon([(x, y + lift, z) for x, y, z in f["pts"]], f["width"], thick, drape)), f,
                 kind=f["kind"], width=f["width"], widthSource=f["wsrc"], ownerTile=name)
+            if scope == "Streets":  # 1.35: the road material paints the lane lines, crosswalks and arrows from these
+                if not street_spans:
+                    cuts_ = {}
+                    for sp_ in _road_spans(lines, P["sidewalk"], cuts_) if P["lay_roads"] else ():
+                        street_spans.setdefault(sp_[0]["id"], {})[sp_[1]] = sp_
+                    street_spans[None] = cuts_
+                _street_primvars(rp, f, street_spans[None].get(f["id"], [0, len(f["pts"]) - 1]), street_spans.get(f["id"], {}))
             if scope in ("Pedestrian", "Rail"):
                 bind(path, "metal")
             if f["elevated"]:  # pillars, but never standing in a street below
@@ -7079,6 +7321,8 @@ def _display_colors(stage, root):
         a = m.GetPrimAtPath("surface").GetAttribute("inputs:base_color") if m.GetPrimAtPath("surface") else None
         if a and a.HasValue():
             col[m.GetPath()] = a.Get()
+        elif m.GetCustomDataByKey("displayColor") is not None:  # a procedural material (the road): base_color is a network
+            col[m.GetPath()] = Gf.Vec3f(*m.GetCustomDataByKey("displayColor"))
     prims = [p for p in Usd.PrimRange(stage.GetPrimAtPath(root)) if p.IsA(UsdGeom.Gprim)]
     mats = UsdShade.MaterialBindingAPI.ComputeBoundMaterials(prims)[0]
     for p, m in zip(prims, mats):
@@ -8616,7 +8860,7 @@ def _atmo_range_cb(event, frame):
     import hou
     if event != hou.playbarEvent.GlobalFrameRangeChanged:
         return
-    t = hou.nodeType(hou.lopNodeTypeCategory(), "metropolaris::city::1.34")
+    t = hou.nodeType(hou.lopNodeTypeCategory(), "metropolaris::city::1.35")
     for n in t.instances() if t else ():
         if n.evalParm("atmo_on") and not n.evalParm("atmo_shot_range"):
             atmo_sync_shot(n)
@@ -8966,6 +9210,119 @@ def convert_press(node):
         open_blueprint(node)
 
 
+# ---------------------------------------------------------------- 1.35 big maps: Detail Area in full, the rest boxes and flat streets
+FAR_STATS = {"parsed": 0, "hits": 0, "detail_parsed": 0}  # far tiles read from disk / served from the cache; detail tiles read
+_FAR_CACHE, _TILE_FEATS = {}, {}  # (tile file, mtime, ...) -> arrays of a far tile / features of a detail tile
+FAR_HEIGHT = 12.8  # a far box without a height or levels tag: 4 levels of 3.2 m
+FAR_KEEP = 400  # tiles kept in each cache (a 20 km map in 2 km tiles has 100)
+
+
+def _tile_key(folder, entry, *extra):
+    st = os.stat(os.path.join(folder, entry["file"]))
+    return (os.path.abspath(os.path.join(folder, entry["file"])), st.st_mtime_ns, st.st_size) + extra
+
+
+def _remember(cache, key, value):
+    if len(cache) >= FAR_KEEP:
+        cache.pop(next(iter(cache)))
+    cache[key] = value
+    return value
+
+
+def load_tiled(folder, P):
+    """1.35: the cook's view of a tiled map folder: (features of the tiles in the Detail Area, [(tile (i, j), tile entry)] of the
+    other tiles). With the Detail Area off a map is built whole, unless it holds more buildings than the Detail Limit. A rectangle
+    above the limit is refused (one tile is always allowed). Detail tiles' features are kept by file, so editing parameters never
+    reads the files again."""
+    osm = osm_module()
+    index = osm.tiled_index(folder)
+    grid = osm.tile_grid(index) if index else {}
+    if not grid:
+        raise ValueError("%s holds no finished map tile." % folder)
+    limit = int(P["detail_limit"])
+    if P["detail_on"]:
+        rect = osm.rect_of_m(index, [P["detail_x0"], P["detail_z0"], P["detail_x1"], P["detail_z1"]])
+        if rect is None:
+            raise ValueError("Detail Area: the rectangle holds no tile of the map. Use Get Map From OpenStreetMap... to place it.")
+        inside = {k for k in grid if rect[0] <= k[0] <= rect[2] and rect[1] <= k[1] <= rect[3]}
+    else:
+        inside = set(grid)
+    n = sum(grid[k]["buildings"] for k in inside)
+    if n > limit and len(inside) > 1:
+        raise ValueError("This map holds %d buildings in the part to build in full: the Detail Limit is %d. Turn on Detail Area "
+                         "(Plan tab) and place the green rectangle on the part you need." % (n, limit))
+    feats = []
+    for k in sorted(inside):
+        key = _tile_key(folder, grid[k], "feats")
+        if key not in _TILE_FEATS:
+            with open(os.path.join(folder, grid[k]["file"]), encoding="utf-8") as fh:
+                _remember(_TILE_FEATS, key, load_features(json.load(fh), "gis"))
+            FAR_STATS["detail_parsed"] += 1
+        feats += _TILE_FEATS[key]
+    return feats, [(k, grid[k]) for k in sorted(grid) if k not in inside]
+
+
+def far_arrays(folder, entry, P):
+    """1.35: a far tile as arrays: boxes (n, 6) = x, z, yaw, long side, short side, height of the oriented bounding rectangle of each
+    footprint (its source height, 3.2 m a level, else FAR_HEIGHT); roads = (points, face counts, indices) of one flat ribbon per street,
+    as wide as the full build makes it (_road_width) and cut and joined at the same points. Cached by file."""
+    key = _tile_key(folder, entry, float(P["road_width"]))
+    hit = _FAR_CACHE.get(key)
+    if hit is not None:
+        FAR_STATS["hits"] += 1
+        return hit
+    with open(os.path.join(folder, entry["file"]), encoding="utf-8") as fh:
+        feats = load_features(json.load(fh), "gis")
+    FAR_STATS["parsed"] += 1
+    boxes, pts, counts, idx = [], [], [], []
+    for f in feats:
+        if f["kind"] == "footprint" and len(f["pts"]) >= 3:
+            c, u, w, d = _obb([(x, z) for x, _, z in f["pts"]])
+            p = f["props"]
+            h = _num(p.get("height")) or (_num(p.get("building:levels")) or 0) * 3.2 or FAR_HEIGHT
+            boxes.append((c[0], c[1], math.atan2(-u[1], u[0]), w, d, max(h, 1.0)))
+        elif f["kind"] == "road" and len(f["pts"]) > 1:
+            Pr, cr, ir = _ribbon([(x, .05, z) for x, _, z in f["pts"]], _road_width(f, P["road_width"])[0], 0.0)
+            idx += [i + len(pts) for i in ir]
+            pts += Pr
+            counts += cr
+    return _remember(_FAR_CACHE, key, {"boxes": np.array(boxes, np.float64).reshape(-1, 6),
+                                       "roads": (np.array(pts, np.float32).reshape(-1, 3), np.array(counts, np.int32), np.array(idx, np.int32))})
+
+
+def author_far(stage, root, folder, far, P):
+    """1.35: <root>/Far/T_<i>_<j> for each far tile: Boxes (a PointInstancer of one unit cube, the concrete material) and Roads (one
+    flat mesh, the road material). No dressing, markings or structures: boxes and streets only."""
+    t0 = time.perf_counter()
+    UsdGeom.Scope.Define(stage, root + "/Far")
+    mats = {n: UsdShade.Material(stage.GetPrimAtPath("%s/Looks/%s" % (root, n))) for n in ("concrete", "road")}
+    for (i, j), entry in far:
+        a = far_arrays(folder, entry, P)
+        base = "%s/Far/T_%d_%d" % (root, i, j)
+        UsdGeom.Scope.Define(stage, base)
+        n = len(a["boxes"])
+        if n:
+            proto = _mesh(stage, base + "/Boxes/Prototypes/box", *_prism([(-.5, .5, 0, 1, -.5, .5)]))
+            UsdShade.MaterialBindingAPI.Apply(proto).Bind(mats["concrete"])
+            pi = UsdGeom.PointInstancer.Define(stage, base + "/Boxes")
+            pi.CreatePrototypesRel().SetTargets([base + "/Boxes/Prototypes/box"])
+            b = a["boxes"]
+            pos = np.column_stack([b[:, 0], np.zeros(n), b[:, 1]]).astype(np.float32)
+            q = np.zeros((n, 4), np.float16)  # a turn about Y, in USD's (i, j, k, real) order
+            q[:, 1], q[:, 3] = np.sin(b[:, 2] / 2), np.cos(b[:, 2] / 2)
+            pi.CreateProtoIndicesAttr(Vt.IntArray.FromNumpy(np.zeros(n, np.int32)))
+            pi.CreatePositionsAttr(Vt.Vec3fArray.FromNumpy(pos))
+            pi.CreateOrientationsAttr(Vt.QuathArray.FromNumpy(q))
+            pi.CreateScalesAttr(Vt.Vec3fArray.FromNumpy(np.column_stack([b[:, 3], b[:, 5], b[:, 4]]).astype(np.float32)))
+            r = float(b[:, 3].max())
+            pi.CreateExtentAttr(Vt.Vec3fArray.FromNumpy(np.stack([pos.min(0) - [r, 0, r], pos.max(0) + [r, float(b[:, 5].max()), r]]).astype(np.float32)))
+        pts, counts, idx = a["roads"]
+        if len(counts):
+            UsdShade.MaterialBindingAPI.Apply(_mesh(stage, base + "/Roads", pts, counts, idx)).Bind(mats["road"])
+    stage.GetPrimAtPath(root + "/Far").SetCustomDataByKey("metropolaris:farTiles", len(far))
+    FAR_STATS["author_s"] = time.perf_counter() - t0
+
+
 def cook(lop):
     """Called by the Python LOP inside the HDA."""
     import hou
@@ -8997,6 +9354,7 @@ def cook(lop):
     P["props_lib"] = load_library(P["library_csv"], "", P["prop_max_tris"], "Prop") if csv_on else []
     P["roof_lib"] = load_library(P["library_csv"], "", P["prop_max_tris"], "Rooftop") if csv_on else []
     P["deploy_assets"] = json.loads(P["deploy_assets"] or "[]")
+    P["street_tex"] = street_tex_dir(hda.type().definition().libraryFilePath())  # 1.35: the road material's baked textures
     missing = []
     if P["deploy"] != "off":  # 1.27: only the Deploy snapshot places buildings and street dressing; library.json is not read
         P["library"], P["models"] = [], []
@@ -9004,6 +9362,7 @@ def cook(lop):
     P["heroes"] = [dict(id=P["hero_id%d" % i], t=tuple(hda.parmTuple("hero_t%d" % i).eval()), ry=P["hero_ry%d" % i],
                         s=P["hero_s%d" % i], model=P["hero_model%d" % i], hide=P["hero_hide%d" % i])
                    for i in range(1, P["heroes"] + 1) if P["hero_id%d" % i]]
+    far, tiled = [], None
     try:
         feats = []
         if P["plan_source"] == "demo":
@@ -9037,6 +9396,10 @@ def cook(lop):
             if stored["source"].startswith("sop"):  # the input's plan prims stay out of the render, as before the Convert
                 for p in features_from_stage(lop.editableStage(), (P["city_root"],))[1]:
                     lop.editableStage().GetPrimAtPath(p).SetActive(False)
+        elif tiled_folder(P["gis_file"]):  # 1.35 a big map: the Detail Area in full, the other tiles as boxes (author_far, below)
+            tiled = tiled_folder(P["gis_file"])
+            detail, far = load_tiled(tiled, P)
+            feats += detail
         elif P["gis_file"]:
             with open(P["gis_file"], encoding="utf-8") as fh:
                 feats += load_features(json.load(fh), "gis")
@@ -9044,6 +9407,8 @@ def cook(lop):
             PLAN[P["city_root"].rstrip("/")] = dict(feats=feats, zone_cell=tuple(P["zone_cell"]), file=P["gis_file"],
                                                     source=P["plan_source"] + ("+gis" if P["gis_file"] else ""))
         rep = build(lop.editableStage(), feats, P)
+        if far:
+            author_far(lop.editableStage(), P["city_root"].rstrip("/"), tiled, far, P)  # tiled: the map folder, set above
     except (ValueError, OSError) as e:
         raise hou.NodeError(str(e))
     if rep and rep.get("badModels"):  # 1.32 Direct Deploy: the box stays where an asset file does not open
@@ -9609,6 +9974,75 @@ def map_apply(node, path):
     with hou.undos.group("Metropolaris: use map"):
         node.parm("plan_source").set("none")
         node.parm("gis_file").set(path.replace("\\", "/"))
+
+
+_OSMMOD = []
+
+
+def osm_module():
+    """src/osm_import.py as its own module: imported beside this file, or (in the HDA) made from the source the build embeds as
+    _OSM_SRC (1.35: the cook reads tiled maps with it, the Map window downloads them)."""
+    if not _OSMMOD:
+        src = globals().get("_OSM_SRC")
+        if src is None:
+            import osm_import as mod
+        else:
+            import types
+            mod = types.ModuleType("osm_import")
+            exec(compile(src, "osm_import.py", "exec"), mod.__dict__)
+        _OSMMOD.append(mod)
+    return _OSMMOD[0]
+
+
+def tiled_folder(path):
+    """1.35: the folder of a tiled map when `path` is its index.json (or the folder), else None."""
+    if not path:
+        return None
+    folder = path if os.path.isdir(path) else os.path.dirname(path) if os.path.basename(path) == "index.json" else None
+    return folder if folder and os.path.isfile(os.path.join(folder, "index.json")) else None
+
+
+def _detail_set(node, box):
+    for name, value in zip(("detail_x0", "detail_z0", "detail_x1", "detail_z1"), box):
+        node.parm(name).set(value)
+
+
+def map_apply_tiled(node, folder):
+    """1.35: use a tiled map (a folder with index.json, from the Map window) on a city node: Plan = None, GIS File = its index.json,
+    the Detail Area on at the biggest rectangle around the middle that holds at most Detail Limit buildings, in one undo step.
+    Returns ((i0, j0, i1, j1), [x0, z0, x1, z1])."""
+    import hou
+    osm = osm_module()
+    index = osm.tiled_index(folder)
+    if index is None or not any(t["done"] for t in index["tiles"]):
+        raise ValueError("%s holds no finished map tile." % folder)
+    rect = osm.detail_default(index, node.evalParm("detail_limit"))
+    box = osm.rect_m(index, rect)
+    with hou.undos.group("Metropolaris: use big map"):
+        node.parm("plan_source").set("none")
+        node.parm("gis_file").set(os.path.join(folder, "index.json").replace("\\", "/"))
+        node.parm("detail_on").set(1)
+        _detail_set(node, box)
+    return rect, box
+
+
+def detail_apply(node, rect):
+    """1.35: set the Detail Area of a city that reads a tiled map to the tile rectangle (i0, j0, i1, j1). A rectangle above the
+    Detail Limit is refused (one tile is always allowed: it cannot be made smaller)."""
+    import hou
+    folder = tiled_folder(node.evalParm("gis_file"))
+    if folder is None:
+        raise ValueError("The GIS File is not a tiled map.")
+    osm = osm_module()
+    index = osm.tiled_index(folder)
+    n, limit = osm.rect_buildings(index, rect), node.evalParm("detail_limit")
+    if n > limit and (rect[0] != rect[2] or rect[1] != rect[3]):
+        raise ValueError("That area holds %d buildings: the Detail Limit is %d." % (n, limit))
+    box = osm.rect_m(index, rect)
+    with hou.undos.group("Metropolaris: move Detail Area"):
+        node.parm("detail_on").set(1)
+        _detail_set(node, box)
+    return box
 
 
 def _bp_state(node):

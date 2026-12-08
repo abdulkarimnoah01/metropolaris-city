@@ -287,13 +287,14 @@ def convert(osm, box):
     return feats, dropped
 
 
-def geojson_doc(osm, box, source="OpenStreetMap"):
-    """The Metropolaris GeoJSON (docs/SCHEMA.md) for an Overpass answer and box = (s, w, n, e)."""
+def geojson_doc(osm, box, source="OpenStreetMap", origin=None):
+    """The Metropolaris GeoJSON (docs/SCHEMA.md) for an Overpass answer and box = (s, w, n, e). `origin` [lon, lat] defaults to
+    the box's south-west corner; the tiles of a big map all take the whole map's."""
     s, w, n, e = box
     feats, dropped = convert(osm, (w, s, e, n))
     return {"type": "FeatureCollection",
             "metropolaris": {
-                "crs": "EPSG:4326", "origin": [w, s], "vertical_datum": "none (2D source)",
+                "crs": "EPSG:4326", "origin": list(origin or (w, s)), "vertical_datum": "none (2D source)",
                 "dataset": "OpenStreetMap via " + osm.get("generator", "Overpass API"),
                 "date": osm.get("osm3s", {}).get("timestamp_osm_base", "unknown"),
                 "attribution": "(c) OpenStreetMap contributors", "license": "ODbL 1.0",
@@ -306,6 +307,199 @@ def geojson_doc(osm, box, source="OpenStreetMap"):
 def safe_name(text):
     """A file name from a place name: letters (any script), digits and underscores, at most 40 characters."""
     return (re.sub(r"[\W_]+", "_", text).strip("_")[:40]) or "map"
+
+
+# ---------------------------------------------------------------- 1.35 big maps: a folder of tiles
+MAX_MAP_M = 25000.0  # the Map window's limit on a side (1.35; MAX_SIDE_M is the old single-download warning)
+TILE_M = 2000.0
+WGS84_A, WGS84_E2 = 6378137.0, 0.00669437999014  # as src/metropolaris.py's projection, to give each tile's extent in metres
+
+
+def check_box(box):
+    """Raise ValueError when box = (s, w, n, e) is more than MAX_MAP_M on a side."""
+    wm, hm = bbox_size_m(*box)
+    if max(wm, hm) > MAX_MAP_M + 1:
+        raise ValueError("That area is %.0f km by %.0f km. The Map window takes at most %.0f km on a side." % (wm / 1000, hm / 1000, MAX_MAP_M / 1000))
+
+
+def split_box(box, tile_m=TILE_M):
+    """box = (s, w, n, e) -> [{"i", "j", "box"}]: a grid of tiles no more than tile_m on a side (equal in degrees, west to east
+    i, south to north j). Neighbours share their edges exactly."""
+    s, w, n, e = box
+    wm, hm = bbox_size_m(s, w, n, e)
+    nx, ny = max(1, math.ceil(wm / tile_m - 1e-3)), max(1, math.ceil(hm / tile_m - 1e-3))
+    xs = [w + (e - w) * k / nx for k in range(nx)] + [e]
+    ys = [s + (n - s) * k / ny for k in range(ny)] + [n]
+    return [{"i": i, "j": j, "box": (ys[j], xs[i], ys[j + 1], xs[i + 1])} for j in range(ny) for i in range(nx)]
+
+
+def tile_file(tile):
+    return "t_%d_%d.geojson" % (tile["i"], tile["j"])
+
+
+def tiled_index(folder):
+    """The index.json of a tiled map folder (a dict), or None when there is none."""
+    path = os.path.join(folder, "index.json")
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _write_json(path, doc):
+    tmp = path + ".part"  # written whole or not at all: a cancelled download never leaves half a tile
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, ensure_ascii=False, separators=(",", ":"))
+    os.replace(tmp, path)
+
+
+def local_m(origin, lon, lat):
+    """(x east, z = -north) in the generator's metres of a point, about origin [lon, lat] (src/metropolaris.py project)."""
+    k = 1 - WGS84_E2 * math.sin(math.radians(origin[1])) ** 2
+    ke = math.pi / 180 * WGS84_A / math.sqrt(k) * math.cos(math.radians(origin[1]))
+    kn = math.pi / 180 * WGS84_A * (1 - WGS84_E2) / k ** 1.5
+    return (lon - origin[0]) * ke, -(lat - origin[1]) * kn
+
+
+def _bounds_m(box, origin):
+    """(xmin, zmin, xmax, zmax) in the generator's metres (x east, z = -north) of box = (s, w, n, e) about origin [lon, lat]."""
+    s, w, n, e = box
+    (x0, z1), (x1, z0) = local_m(origin, w, s), local_m(origin, e, n)
+    return [x0, z0, x1, z1]
+
+
+def import_tiled(box, folder, opener=None, progress=None, cancel=None, tile_m=TILE_M, wait=1.0):
+    """Download box = (s, w, n, e) in tiles into `folder`: one GeoJSON per tile (all with the whole map's origin, so they line up)
+    and index.json (origin, tiles with their box, extent in metres, feature and building counts, done). Finished tiles are kept: a
+    second call fetches only the missing ones. progress(done, total, tile file) after each tile; cancel() -> True stops after the
+    current one (the index says "partial"). A building belongs to the tile that holds its centre; roads and areas are cut at the
+    tile edges. Returns the index."""
+    check_box(box)
+    s, w, n, e = box
+    os.makedirs(folder, exist_ok=True)
+    old = tiled_index(folder) or {}
+    done = {t["file"]: t for t in old.get("tiles", ()) if t.get("done") and old.get("origin") == [w, s] and old.get("tile_m") == tile_m}
+    # the same map at the same tile size: its finished tiles stand (a tile whose box differs is fetched again below)
+    index = {"metropolaris_tiled": 1, "status": "partial", "origin": [w, s], "tile_m": tile_m,
+             "coverage": {"south": s, "west": w, "north": n, "east": e}, "attribution": "(c) OpenStreetMap contributors",
+             "license": "ODbL 1.0", "tiles": []}
+    tiles = split_box(box, tile_m)
+    for t in tiles:
+        f = tile_file(t)
+        prev = done.get(f)
+        if prev is not None and os.path.isfile(os.path.join(folder, f)) and list(prev["box"]) == list(t["box"]):
+            index["tiles"].append(prev)
+        else:
+            index["tiles"].append({"i": t["i"], "j": t["j"], "file": f, "box": list(t["box"]), "bounds_m": _bounds_m(t["box"], [w, s]),
+                                   "done": False, "features": 0, "buildings": 0})
+    _write_json(os.path.join(folder, "index.json"), index)
+    opener = opener or _open
+    for k, entry in enumerate(index["tiles"]):
+        if not entry["done"]:
+            if cancel is not None and cancel():
+                break
+            doc = geojson_doc(fetch_overpass(tuple(entry["box"]), opener, wait=wait), tuple(entry["box"]), "Map window", origin=[w, s])
+            for feat in doc["features"]:  # a street or park cut at the tile edges is one piece per tile: each piece its own id
+                if not feat["properties"].get("building"):
+                    feat["id"] = "%s@%d_%d" % (feat["id"], entry["i"], entry["j"])
+            _write_json(os.path.join(folder, entry["file"]), doc)
+            entry.update(done=True, features=len(doc["features"]),
+                         buildings=sum(1 for f in doc["features"] if f["properties"].get("building")))
+            _write_json(os.path.join(folder, "index.json"), index)
+            if opener is _open and k + 1 < len(index["tiles"]):
+                time.sleep(wait)  # public servers: one request at a time, a pause between them
+        if progress is not None:
+            progress(sum(1 for t in index["tiles"] if t["done"]), len(index["tiles"]), entry["file"])
+    index["status"] = "complete" if all(t["done"] for t in index["tiles"]) else "partial"
+    _write_json(os.path.join(folder, "index.json"), index)
+    return index
+
+
+def merge_tiled(folder):
+    """One GeoJSON document of all the finished tiles of a tiled map folder (the features of every tile, one origin)."""
+    index = tiled_index(folder)
+    if index is None:
+        raise FileNotFoundError("%s is not a tiled map folder (no index.json)" % folder)
+    feats, meta = [], None
+    for t in index["tiles"]:
+        if t["done"]:
+            with open(os.path.join(folder, t["file"]), encoding="utf-8") as fh:
+                doc = json.load(fh)
+            meta = meta or doc["metropolaris"]
+            feats += doc["features"]
+    meta = dict(meta or {}, coverage=index["coverage"], origin=index["origin"])
+    return {"type": "FeatureCollection", "metropolaris": meta, "features": feats}
+
+
+DETAIL_LIMIT = 20000  # the default Detail Limit: buildings the generator builds in full (the rest of a big map is boxes)
+
+
+def tile_grid(index):
+    """{(i, j): tile entry} of the finished tiles of a tiled map index."""
+    return {(t["i"], t["j"]): t for t in index["tiles"] if t["done"]}
+
+
+def rect_buildings(index, rect):
+    """Buildings in the tiles of rect = (i0, j0, i1, j1), inclusive tile numbers."""
+    grid = tile_grid(index)
+    return sum(grid[(i, j)]["buildings"] for i in range(rect[0], rect[2] + 1) for j in range(rect[1], rect[3] + 1) if (i, j) in grid)
+
+
+def rect_m(index, rect):
+    """[xmin, zmin, xmax, zmax] in the generator's metres of the tiles of rect = (i0, j0, i1, j1)."""
+    grid = tile_grid(index)
+    tiles = [grid[(i, j)] for i in range(rect[0], rect[2] + 1) for j in range(rect[1], rect[3] + 1) if (i, j) in grid]
+    if not tiles:
+        raise ValueError("No finished tile in that area.")
+    return [min(t["bounds_m"][0] for t in tiles), min(t["bounds_m"][1] for t in tiles),
+            max(t["bounds_m"][2] for t in tiles), max(t["bounds_m"][3] for t in tiles)]
+
+
+def rect_of_m(index, box_m):
+    """The (i0, j0, i1, j1) tile rectangle whose tiles' centres lie in box_m = [xmin, zmin, xmax, zmax] metres, or None."""
+    hit = [k for k, t in tile_grid(index).items()
+           if box_m[0] <= (t["bounds_m"][0] + t["bounds_m"][2]) / 2 <= box_m[2] and box_m[1] <= (t["bounds_m"][1] + t["bounds_m"][3]) / 2 <= box_m[3]]
+    if not hit:
+        return None
+    return (min(i for i, _ in hit), min(j for _, j in hit), max(i for i, _ in hit), max(j for _, j in hit))
+
+
+def detail_default(index, limit=DETAIL_LIMIT):
+    """The tile rectangle (i0, j0, i1, j1) the generator builds in full: grown from the tile at the middle of the map, one row or
+    column at a time (the side that keeps it most square first, then the cheaper one), while it holds at most `limit` buildings.
+    Never empty: the middle tile alone may be above the limit (a city centre), it is then the whole area."""
+    grid = tile_grid(index)
+    if not grid:
+        raise ValueError("The map has no finished tile.")
+    ni, nj = max(i for i, _ in grid) + 1, max(j for _, j in grid) + 1
+    rect = [ni // 2, nj // 2, ni // 2, nj // 2]
+    while True:
+        best = None
+        for side in range(4):
+            cand = list(rect)
+            cand[side] += -1 if side < 2 else 1
+            if cand[0] < 0 or cand[1] < 0 or cand[2] >= ni or cand[3] >= nj:
+                continue
+            n = rect_buildings(index, cand)
+            skew = abs((cand[2] - cand[0]) - (cand[3] - cand[1]))
+            if n <= limit and (best is None or (skew, n) < best[0]):
+                best = ((skew, n), cand)
+        if best is None:
+            return tuple(rect)
+        rect = best[1]
+
+
+def snap_rect(index, a, b):
+    """The (i0, j0, i1, j1) tile rectangle between the tiles that hold the points a and b (x east, z = -north, metres), or None."""
+    def tile_at(p):
+        for k, t in tile_grid(index).items():
+            if t["bounds_m"][0] <= p[0] <= t["bounds_m"][2] and t["bounds_m"][1] <= p[1] <= t["bounds_m"][3]:
+                return k
+        return None
+    ta, tb = tile_at(a), tile_at(b)
+    if ta is None or tb is None:
+        return None
+    return (min(ta[0], tb[0]), min(ta[1], tb[1]), max(ta[0], tb[0]), max(ta[1], tb[1]))
 
 
 def import_area(box, dst, opener=None):

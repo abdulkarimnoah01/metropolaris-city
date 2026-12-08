@@ -1,4 +1,4 @@
-﻿# Demo scenes
+# Demo scenes
 
 Houdini 22 scenes, each with the city node at `/stage/Metropolaris` (or `/stage/city`). They find the HDAs through the
 package described in the [README](../README.md#install), and the buildings, fixtures and assets one folder up (`$HIP/../`).
@@ -10,6 +10,7 @@ Scenes write their caches to `demos/cache/`, which git ignores.
 | `metropolaris_variation.hip` | Density 1.5, random skyscraper heights, turned residential blocks, varied trees, ads at 0.6, dusk (the Variation tab) |
 | `metropolaris_blueprint.hip` | a master plan on the Blueprint map: cells, areas, a custom shape, districts, roads, a lake, parks, building edits, cameras |
 | `metropolaris_blueprint_expanded.hip` | 1.34: a converted grid city with an area added beside it, a cut taking a block and its streets, a Bezier highway, Blueprint Blue style |
+| `metropolaris_markings.hip` | 1.35: textured streets, lane lines, stop lines, crosswalks and arrows painted by the road material, no marking geometry |
 | `metropolaris_build.hip` | the Blueprint's Build stage: palettes, populate, art direction, dressing |
 | `metropolaris_waterfront.hip` | a waterfront block with a pinned shop at dusk, ready to publish, widen the avenue and republish |
 | `metropolaris_atmosphere.hip` | industrial smog at dusk, an animated shot |

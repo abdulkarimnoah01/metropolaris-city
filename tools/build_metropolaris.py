@@ -1,4 +1,4 @@
-"""Build otls/metropolaris_city_1.34.hda from src/, plus the demo HIP and published USD. Run with hython.
+"""Build otls/metropolaris_city_1.35.hda from src/, plus the demo HIP and published USD. Run with hython.
 
     hython tools/build_metropolaris.py
 """
@@ -17,8 +17,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))).replace("\\",
 # otls/ beside the HIP: Houdini scans $HIP/otls on load, so the project folder can move
 # METROPOLARIS_OTLS_DIR builds into another folder (e.g. otls/h20.5 with an older Houdini) and skips the demo files
 OTLS = os.environ.get("METROPOLARIS_OTLS_DIR", "").replace("\\", "/") or ROOT + "/otls"
-HDA = OTLS + "/metropolaris_city_1.34.hda"
-ATMO_LAYER = "metropolaris::atmolayer::1.34"  # stored in HDA beside the city
+HDA = OTLS + "/metropolaris_city_1.35.hda"
+ATMO_LAYER = "metropolaris::atmolayer::1.35"  # stored in HDA beside the city
 HIP = ROOT + "/metropolaris_demo_v003.hip"
 PY = hou.scriptLanguage.Python
 
@@ -232,7 +232,7 @@ ATMOSPHERE = (  # 1.28 the Atmosphere tab (design docs/superpowers/specs/2026-12
           off_unless(hou.ButtonParmTemplate("atmo_em_place", "Place Emitters",
                                             script_callback="hou.phm().emitters_tool(kwargs['node'])",
                                             script_callback_language=PY,
-                                            help="The Emitter tool (M) in the viewport: click a roof or the ground to add "
+                                            help="The Emitter tool (D) in the viewport: click a roof or the ground to add "
                                                  "a smoke, steam or fog emitter, drag to move, Delete to remove."), ATMO_OFF),
           hidden(txt("atmo_emitters", "Emitters", "", "The manual emitters (JSON), written by the Emitter tool."))),
     layer("g_atmo_global", "Global Atmosphere",
@@ -564,7 +564,19 @@ ptg = hou.ParmTemplateGroup((
                       "building and street stays exactly as it is, and all Blueprint steps work on it. Plan back to the source "
                       "restores the original layout; Blueprint edits made since (roads, lakes, building edits) stay in the node and keep applying."),
            txt("gis_file", "GIS File", "", "Optional GeoJSON (EPSG:4326 or local_m) merged with the plan. See docs/SCHEMA.md. "
-               "Get Map From OpenStreetMap makes one without any setup.", **FILE)),
+               "Get Map From OpenStreetMap makes one without any setup. A map of tiles (a big area: index.json of its folder) is read "
+               "tile by tile.", **FILE),
+           hou.ToggleParmTemplate("detail_on", "Detail Area", default_value=False,
+                                  help="1.35, big maps: build only the Detail Area rectangle in full; every building outside it is a "
+                                       "proxy box and its streets are flat ribbons. The Map window sets and moves the rectangle after it "
+                                       "downloads a big map (green box). Off: the whole map is built, which a big map refuses (Detail Limit)."),
+           num("detail_limit", "Detail Limit", 20000, 1000, 100000,
+               "Most buildings the Detail Area may hold. The Map window keeps the rectangle under it; a map above the limit "
+               "needs the Detail Area."),
+           flt("detail_x0", "Detail West", 0, -1e6, 1e6, "West edge (metres, x east) of the Detail Area; the Map window sets it."),
+           flt("detail_z0", "Detail North", 0, -1e6, 1e6, "North edge (metres, z = -north) of the Detail Area; the Map window sets it."),
+           flt("detail_x1", "Detail East", 0, -1e6, 1e6, "East edge (metres) of the Detail Area; the Map window sets it."),
+           flt("detail_z1", "Detail South", 0, -1e6, 1e6, "South edge (metres) of the Detail Area; the Map window sets it.")),
     ASSETS,
     folder("Terrain",
            flt("terrain_relief", "Relief", 0, 0, 300, "Metres from the lowest to the highest ground. 0 = flat. Streets, "
@@ -707,7 +719,9 @@ ptg = hou.ParmTemplateGroup((
                tags={"editor": "1", "editorlines": "3-10"})),
     folder("Dressing",
            hou.ToggleParmTemplate("lay_roads", "Sidewalks & Markings", default_value=True,
-                                  help="Curbed sidewalks trimmed at junctions, zebra crossings, centre-line dashes."),
+                                  help="Curbed sidewalks trimmed at junctions, and the street paint (lane lines, stop lines, crosswalks, "
+                                       "arrows) drawn by the road material."),
+           flt("road_wear", "Paint Wear", .25, 0, 1, "How worn the street paint is: 0 is fresh, 1 is mostly faded and cracked."),
            hou.ToggleParmTemplate("lay_lights", "Street Lights", default_value=True, help="Poles along both curbs, staggered; lit at night."),
            flt("light_spacing", "Light Spacing", 35, 10, 120, "Metres between street lights on one side (doubled in farmland)."),
            hou.ToggleParmTemplate("lay_furniture", "Street Furniture", default_value=True, help="Hydrants, bins, benches; kit props when a library is set."),
@@ -803,7 +817,7 @@ ptg = hou.ParmTemplateGroup((
                                                          "building.")), "stamp"),
            hide_unless(group("g_override", "Override",
                              hou.ToggleParmTemplate("ia_ov_h_on", "Override Height", default_value=True,
-                                                    help="Override (O): a click gives the building Height. Off: its height stays generated."),
+                                                    help="Override (I): a click gives the building Height. Off: its height stays generated."),
                              off_unless(flt("ia_ov_h", "Height", 60, 3, 600, "Override: the height in metres a click gives (Shift "
                                             "click copies a building's values here)."), "{ ia_ov_h_on == 0 }"),
                              menu("ia_ov_fam", "Override Type", ("keep",) + m.STAMP_FAMS,
@@ -837,7 +851,7 @@ ptg = hou.ParmTemplateGroup((
                              hou.ButtonParmTemplate("ia_ed_delete", "Delete Building",
                                                     script_callback="hou.phm().edit_button(kwargs['node'], 'delete')",
                                                     script_callback_language=PY,
-                                                    help="Demolish the building (undoable; Demolish (X) or the Blueprint "
+                                                    help="Demolish the building (undoable; Demolish (A) or the Blueprint "
                                                          "restores it). A locked building stays.")), "edit"),
            hide_unless(group("g_emitter", "Emitter",  # 1.28: manual atmosphere emitters (Atmosphere tab, Emitters)
                              hou.MenuParmTemplate("ia_em_kind", "Kind", m.ATMO_EMITTER_KINDS, ("Smoke", "Steam", "Fog Pocket"),
@@ -1011,13 +1025,14 @@ out = sub.node("output0") or sub.createNode("output", "output0")
 out.setInput(0, over)
 sub.layoutChildren()
 
-node = sub.createDigitalAsset(name="metropolaris::city::1.34", hda_file_name=HDA, description="Metropolaris",
+node = sub.createDigitalAsset(name="metropolaris::city::1.35", hda_file_name=HDA, description="Metropolaris",
                               min_num_inputs=0, max_num_inputs=1, ignore_external_references=True, create_backup=False)
 d = node.type().definition()
 d.setParmTemplateGroup(ptg)
 with open(ROOT + "/src/metropolaris.py", encoding="utf-8") as fh, open(ROOT + "/src/metropolaris_library.py", encoding="utf-8") as fa:
     # 1.27: the Library module rides along as a string; metropolaris.library_module() makes it its own module
-    d.addSection("PythonModule", "_LIBRARY_SRC = %r\n" % fa.read() + fh.read())
+    with open(ROOT + "/src/osm_import.py", encoding="utf-8") as fo:  # 1.35: the tiled-map reader (the cook and the Map window share it)
+        d.addSection("PythonModule", "_LIBRARY_SRC = %r\n_OSM_SRC = %r\n" % (fa.read(), fo.read()) + fh.read())
 d.setExtraFileOption("PythonModule/IsPython", True)
 with open(ROOT + "/fixtures/plan_drawn.geojson", encoding="utf-8") as fh:
     d.addSection("demo_plan.geojson", fh.read())
@@ -1053,8 +1068,9 @@ for s in ("OnCreated", "OnLoaded"):
     d.addSection(s, hook + ("try:  # 1.27: a new city shows blocking until Deploy (Place Tagged Assets is retired)\n"
                             "    kwargs['node'].parm('tags_on').set(0)\nexcept Exception:\n    pass\n" if s == "OnCreated" else ""))
     d.setExtraFileOption(s + "/IsPython", True)
-with open(ROOT + "/src/city_state.py", encoding="utf-8") as fh:  # 1.14 Interactive Mode: the viewer state (Enter in the viewport)
-    d.addSection("ViewerStateModule", fh.read())
+with open(ROOT + "/src/city_state.py", encoding="utf-8") as fh, open(ROOT + "/src/hud_overlay.py", encoding="utf-8") as fo:
+    # 1.14 Interactive Mode: the viewer state (Enter in the viewport); 1.35 the Qt HUD overlay rides along in the same module
+    d.addSection("ViewerStateModule", fh.read() + "\n" + fo.read())
 # one state name per version: Houdini keeps the first state registered under a name, so a scene with 1.14 and 1.15
 # nodes would run the 1.14 code on both (1.14 itself, frozen, uses "metropolaris_city")
 STATE = "metropolaris_city_" + node.type().name().rsplit("::", 1)[1].replace(".", "_")

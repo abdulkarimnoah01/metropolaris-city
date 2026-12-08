@@ -102,6 +102,8 @@ class LegendOverlay(QtCore.QObject):
             self.label.hide()
 
     def tick(self):
+        if globals().get('SUPPRESS'):  # 1.35: the Interactive Mode's HUD draws the legend itself
+            return self.hide()
         try:
             viewer = hou.ui.paneTabOfType(hou.paneTabType.SceneViewer)
             node = self.city(viewer) if viewer is not None else None

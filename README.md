@@ -34,13 +34,16 @@ The Battery to 120th Street, from OpenStreetMap, built with the city HDA and nat
 
 ## What is inside
 
-- **Metropolaris City** (`metropolaris::city::1.34`, Solaris LOP): a tiled USD city from a street pattern, drawn curves, a
+- **Metropolaris City** (`metropolaris::city::1.35`, Solaris LOP): a tiled USD city from a street pattern, drawn curves, a
   GeoJSON file or a Blueprint. Terrain, zoning, parcels, buildings, street dressing, utilities, lookdev, atmosphere, camera
   culling and level of detail, versioned publishes.
-- **Metropolaris Building** (`metropolaris::building::1.34`, SOP): a detailed building from native SOP nodes and one VEX
+- **Metropolaris Building** (`metropolaris::building::1.35`, SOP): a detailed building from native SOP nodes and one VEX
   wrangle, exported as a USD model for the city's Asset Library.
 
-Highlights of the current version (1.34):
+Highlights of the current version (1.35):
+
+- **Textured streets and a new HUD**: lane lines, stop lines, crosswalks and arrows are painted by the road material over baked textures (no marking geometry);
+  the Interactive Mode has one heads-up display with a tool rail and the keys Q W E R T Y U I O P A S D.
 
 - **Blueprint**: plan a city on a map, buildings first: boundary, districts, roads, lakes and parks, buildings, cameras, assets, publish.
   A converted city is a full Blueprint (add boundaries and fill, cut parts out), roads can be drawn freehand or as Bezier curves, and the
@@ -49,7 +52,7 @@ Highlights of the current version (1.34):
 - **Density and Variation**: Density from 0 to 3 for the whole city and per district; random or fixed heights per district;
   turned buildings that stay inside their lot; scale and rotation variation for trees, furniture, vehicles, people and lights.
 - **Asset Library**: your USD buildings with one category and one type each, deployed onto the city with *Match* or *Refill*, or dragged onto a building.
-- **Map window**: search a place, drag a rectangle, get its streets, buildings, parks and water from OpenStreetMap.
+- **Map window**: search a place, drag a rectangle (up to 25 km a side, with a Detail Area for big maps), get its streets, buildings, parks and water from OpenStreetMap.
 - **Lookdev and Atmosphere**: day, dusk, night, haze, clay and a zone plan; volumetric smog, fog and clouds; a master switch to use your own lights.
 - **Light to use**: level of detail by size on screen, viewport proxies, merged instancers, tile caches.
 

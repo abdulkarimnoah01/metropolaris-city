@@ -1,6 +1,9 @@
 # Version history
 
-What each release added. The current version is 1.34; releases are tagged `v<version>`.
+What each release added. The current version is 1.35; releases are tagged `v<version>`.
+
+**Version 1.35** (released, git tag `v1.35`): the Interactive Mode has one **HUD** (tool rail, settings card, edit counter, Shift+F1 hides it) and its keys run along the keyboard (Q W E R T Y U I O P A S D). The map window downloads **up to 25 km a side** in 2 km tiles with a progress bar, Cancel and resume, and a green **Detail Area** limits the fully built part (about 20 000 buildings); the rest is one proxy box per building with the streets lined up. **Textured streets**: no marking geometry any more, the MaterialX road material paints lane lines, stop lines, crosswalks and arrows over baked textures (`textures/street/`), with **Paint Wear**. New demo scene `metropolaris_markings.hip`.
+Files: `otls/metropolaris_city_1.35.hda`, `otls/metropolaris_building_1.35.hda` (and `h20.5/otls/`), `textures/street/`.
 
 **Version 1.34** (released, git tag `v1.34`): a converted city is a full Blueprint (Boundary and Fill stay open, new buildings beside
 the frozen layout, **Cut** with Also Cut Streets), **Freehand and Bezier roads**, Asset Library menus that set every selected asset,

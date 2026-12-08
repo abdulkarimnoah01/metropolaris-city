@@ -10,7 +10,7 @@ Every feature, tab and tool of the two assets. Start with the [README](../README
    skyline: *Architecture > Max Height* and *Skyline Radius*. *Performance > Tile Size* (demo: `demos/metropolaris_tiles.hip`, the same city at 250, 500 and 1000 m tiles with each tile
    outlined; the node comments give tiles, prims and cook times) only changes how the city is cut into
    loadable tiles, not its extent. For your own layout set *Plan* to *SOP Curves* and point *Plan Curves* at your drawn
-   curves, or wire a *SOP Create* LOP holding them into the node's input (example: `demos/metropolaris_sopplan.hip`). Add a GeoJSON in *GIS File* to merge real footprints and streets, or press *Get Map From OpenStreetMap...* (1.31): search a place, drag a rectangle over the part you want and press *Download And Use This Area* (no code; about 1 to 2 km is comfortable; the file is saved in `maps/` beside the scene). Schema: [SCHEMA.md](SCHEMA.md).
+   curves, or wire a *SOP Create* LOP holding them into the node's input (example: `demos/metropolaris_sopplan.hip`). Add a GeoJSON in *GIS File* to merge real footprints and streets, or press *Get Map From OpenStreetMap...* (1.31): search a place, drag a rectangle over the part you want and press *Download And Use This Area* (no code; up to 25 km a side since 1.35, downloaded in 2 km tiles into a folder in `maps/` beside the scene, with a Detail Area for the big ones; about 1 to 2 km needs no Detail Area). Schema: [SCHEMA.md](SCHEMA.md).
    **Convert To Blueprint** (1.32, Plan tab): a city laid out from a grid, curves or a GeoJSON file becomes a Blueprint.
    The plan's streets, footprints and zone areas are frozen into the node (`authored["site"]["plan"]`) and Plan
    switches to *Blueprint*: every building and street keeps its id, position, height and zone, old locks and edits
@@ -44,7 +44,7 @@ Every feature, tab and tool of the two assets. Start with the [README](../README
    Nothing fits a lot: it keeps a placeholder box (counted in `libraryFallbacks` on `/World/City`).
    Per-family **Custom Models**: add a row, pick the height family (low / mid / tall) and a USD file.
    Several rows per family are mixed per building. *Stretch To Lot* off keeps the model's proportions.
-4. Edit one building (1.26: **Interactive > Edit Building**, key E in the [Interactive Mode](#interactive-mode)):
+4. Edit one building (1.26: **Interactive > Edit Building**, key U in the [Interactive Mode](#interactive-mode)):
    click a building in the viewport; a handle moves, turns and scales it, or type *Move*, *Rotate Y*, *Scale* and
    *Replace Model* on the Interactive tab; *Reset Building* and *Delete Building* undo or demolish it. The building
    leaves the instancer and becomes its own prim at `<tile>/Blocks/<id>`; windows and sign follow. The edit lives in
@@ -210,7 +210,7 @@ what they painted keeps building, and `authored_paint_style` / `authored_sculpt`
   back to the procedural zone. Painted zones win over automatic zoning and the painted areas of the plan; they need
   *Districts > Zoning* Automatic or Painted.
 - **N District Paint** (1.31, replaces District Draw): set *Districts > District Paint* (Paint Zone, Pick = Whole Street
-  Block or Single Building) and press *Start District Paint*, or press N in the Interactive Mode. Click or drag over the
+  Block or Single Building) and press *Start District Paint*, or press E in the Interactive Mode. Click or drag over the
   laid-out buildings: each building (or its whole street block) gives its zone cells to the Paint Zone (1 - 7 chooses
   it). Ctrl + click clears them. Districts drawn with the old District Draw in saved scenes still build. Needs
   *Districts > Zoning* Automatic or Painted.
@@ -300,6 +300,27 @@ dict(authored=text))`, with `authored_paint_zone`, `authored_paint_height`, `aut
 - **A steadier window.** A redraw keeps your zoom and pan, the view is remembered for each city node, and the north arrow and
   scale bar are gone.
 
+## HUD, big maps and textured streets (1.35)
+Demo `demos/metropolaris_markings.hip`.
+
+- **Interactive HUD.** One overlay replaces the old text block: a rail of the thirteen tools (the active one lit), the active
+  tool's name, a card with its settings and one-line hint, the edit counter, and an *i* button that folds the key hints. Shift+F1
+  hides it. The keys now run along the keyboard: **Q** Inspect, **W** Zoning, **E** Districts, **R** Density, **T** Road,
+  **Y** Height, **U** Building, **I** Override, **O** Stamp, **P** Lock, **A** Demolish, **S** Regenerate, **D** Emitter. The key
+  letters written in the Interactive Mode section below are the pre-1.35 ones.
+- **Big maps.** *Get Map From OpenStreetMap* downloads a selection up to 25 km a side (a whole 20 km city): the area is cut into 2 km tiles,
+  fetched on a background thread with a progress bar and a Cancel button, and saved as a folder `maps/<name>_<hash>/` (`index.json`
+  + one GeoJSON per tile) that *GIS File* accepts. Re-downloading the same box reuses the finished tiles. A map over about 1 km a
+  side asks for a **Detail Area** (the green rectangle in the window, `detail_on`, `detail_x0/z0/x1/z1`, limit `detail_limit`, about
+  20 000 buildings): inside it the generator builds everything; outside it draws one proxy box per building and the streets
+  (`/World/City/Far/T_i_j/{Boxes,Roads}`), lined up with the detailed part.
+- **Textured streets.** The streets carry no marking geometry any more (`Transport/Markings` and the stripe layer are gone). Each
+  street ribbon has `st` (metres along and across) and per-span `mk_d` / `mk_f` primvars, and the MaterialX road material
+  (`Looks/road`, Karma) paints the lane dividers, centre and edge lines, stop lines, crosswalks and lane arrows from them over
+  baked asphalt, sidewalk and wear textures (`textures/street/`, made by `tools/build_street_textures.py` with COP VEX and shipped in
+  the release). *Sidewalks & Markings* switches the paint, **Paint Wear** (`road_wear`, look only: no recook of the tiles) fades and
+  cracks it. Streets read at the same quality in a close render and in the viewport (Houdini GL / Storm).
+
 ## Density and Variation (1.33)
 - **Arch / Density tab.** Region and Build On Every Parcel are gone from the node (a scene that stores one builds as before). Density
   (0 to 3, type up to 10) is the share of lots that get a building: 1 is the city as in 1.32, 0 builds nothing, a lower value only
@@ -357,7 +378,7 @@ junction, trimmed by the crossing streets with the corner angle taken into accou
 
 | Layer | Placement rules |
 |---|---|
-| Sidewalks & Markings | curbed sidewalks; zebra crossings in the crossing street's sidewalk band; centre dashes on streets 8 m+ |
+| Sidewalks & Markings | curbed sidewalks; since 1.35 the street paint (lane lines, stop lines, crosswalks, arrows) is drawn by the road material from the ribbons' primvars, not as geometry; Paint Wear fades it |
 | Street Lights | both curbs, staggered, arm over the road, lamp head glows at night; spacing doubles in farmland |
 | Street Furniture | hydrants and bins at the curb, benches at the back of the sidewalk, rate by area type; kit props when light enough |
 | Street Trees | curb pits, sidewalks 2.5 m+, kept 3 m from lights, rate by area type |
@@ -367,7 +388,7 @@ junction, trimmed by the crossing streets with the corner angle taken into accou
 | Urban Props | crates, bags, barriers in front of shops and factories |
 
 *Detail Camera* (e.g. `/World/Cameras/Street`) limits each layer to its detail distance (people 350 m, furniture
-400 m, props 300 m, markings 700 m, vehicles 900 m, rooftop 1 km, trees 1.8 km, lights 2.5 km) x *Detail Distance*.
+400 m, props 300 m, vehicles 900 m, rooftop 1 km, trees 1.8 km, lights 2.5 km) x *Detail Distance*.
 Street layers are cached: look, massing and camera changes reuse them.
 
 ## Parcels and facades
