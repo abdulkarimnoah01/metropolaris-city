@@ -1,6 +1,7 @@
-﻿"""Bakes the street textures with Copernicus (1.35). Run with hython 22; the generator needs only the PNGs, not Houdini at run time.
+"""Bakes the street textures with Copernicus (1.35). Run with hython 22; the generator needs only the PNGs, not Houdini at run time.
 
     hython tools/build_street_textures.py            # -> textures/street/{asphalt_color,asphalt_rough,asphalt_normal,paint_wear,arrows}.png
+                                                     #    textures/grass/{grass_color,grass_rough,grass_normal,grass_patches}.png (1.37)
 
 A copnet of VEX wrangles draws each texture procedurally, rop_image renders it (raw values, 8 bit), PIL trims the alpha channel.
 asphalt_* and paint_wear tile (periodic noise) and repeat every ROAD_TILE (6 m) / 5 m on the street; arrows.png is five cells
@@ -14,6 +15,7 @@ from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))).replace("\\", "/")
 OUT = ROOT + "/textures/street"
+GRASS_OUT = ROOT + "/textures/grass"  # 1.37: the lawn material's textures (tile grass_tile m; patches: one repeat per 60 m)
 
 NOISE = """
 float fbm(float a; float b; float seed; int base)
@@ -118,7 +120,44 @@ float a = clamp(0.5 - d / 0.008, 0.0, 1.0);
 """
 
 
-def bake(net, rop, name, snippet, w, h, mode, **fmt):
+# 1.37 grass: blades as fine streaky noise over two greens, specks of dry and dark; patches is slow noise (dry areas, mowing)
+GRASS = NOISE + """
+int W = %(W)d;
+float a = @P.x * 0.5 + 0.5, b = @P.y * 0.5 + 0.5;
+float blades = fbm(a, b, 2.1, 48);
+float clump = fbm(a, b, 6.3, 6);
+float r = rand(set(floor(a * W), floor(b * W), 21.0));
+vector lo = {0.07, 0.17, 0.035}, hi = {0.20, 0.34, 0.075}, dry = {0.36, 0.33, 0.14};
+vector c = lerp(lo, hi, clamp(0.5 + (blades - 0.5) * 2.2 + (clump - 0.5) * 0.9, 0.0, 1.0));  // pnoise is 0..1 around 0.5
+c = lerp(c, dry, r > 0.965 ? 0.6 : 0.0);
+c *= r < 0.02 ? 0.55 : 1.0;
+@C = set(c.x, c.y, c.z, 1.0);
+"""
+
+GRASS_ROUGH = NOISE + """
+float a = @P.x * 0.5 + 0.5, b = @P.y * 0.5 + 0.5;
+float v = clamp(0.86 + (fbm(a, b, 2.1, 48) - 0.5) * 0.3, 0.0, 1.0);
+@C = set(v, v, v, 1.0);
+"""
+
+GRASS_NORMAL = NOISE + """
+int W = %(W)d;
+float a = @P.x * 0.5 + 0.5, b = @P.y * 0.5 + 0.5;
+float e = 1.0 / W;
+float hx0 = fbm(a - e, b, 2.1, 48), hx1 = fbm(a + e, b, 2.1, 48);
+float hy0 = fbm(a, b - e, 2.1, 48), hy1 = fbm(a, b + e, 2.1, 48);
+vector n = normalize(set(-(hx1 - hx0) * W * 0.02, -(hy1 - hy0) * W * 0.02, 1.0));
+@C = set(n.x * 0.5 + 0.5, n.y * 0.5 + 0.5, n.z * 0.5 + 0.5, 1.0);
+"""
+
+GRASS_PATCHES = NOISE + """
+float a = @P.x * 0.5 + 0.5, b = @P.y * 0.5 + 0.5;
+float v = smooth(0.52, 0.66, fbm(a, b, 9.7, 3) + (fbm(a, b, 3.3, 8) - 0.5) * 0.3);
+@C = set(v, v, v, 1.0);
+"""
+
+
+def bake(net, rop, name, snippet, w, h, mode, out=OUT, **fmt):
     """Render one texture: a wrangle over a constant at w x h."""
     for n in net.children():
         if n not in (rop,):
@@ -140,8 +179,8 @@ def bake(net, rop, name, snippet, w, h, mode, **fmt):
         raise RuntimeError("%s: %s" % (name, errs or "no image written"))
     im = Image.open(tmp)
     im = im.convert("L") if mode == "L" else im.convert("RGB")
-    os.makedirs(OUT, exist_ok=True)
-    im.save("%s/%s.png" % (OUT, name), optimize=True)
+    os.makedirs(out, exist_ok=True)
+    im.save("%s/%s.png" % (out, name), optimize=True)
     os.remove(tmp)
     return im
 
@@ -153,8 +192,13 @@ def main():
             bake(net, rop, "asphalt_rough", ROUGH, 512, 512, "L"),
             bake(net, rop, "asphalt_normal", NORMAL, 512, 512, "RGB"),
             bake(net, rop, "paint_wear", WEAR, 512, 512, "L"),
-            bake(net, rop, "arrows", ARROWS, 1000, 600, "L")]
-    for n, im in zip(("asphalt_color", "asphalt_rough", "asphalt_normal", "paint_wear", "arrows"), made):
+            bake(net, rop, "arrows", ARROWS, 1000, 600, "L"),
+            bake(net, rop, "grass_color", GRASS, 512, 512, "RGB", GRASS_OUT),
+            bake(net, rop, "grass_rough", GRASS_ROUGH, 512, 512, "L", GRASS_OUT),
+            bake(net, rop, "grass_normal", GRASS_NORMAL, 512, 512, "RGB", GRASS_OUT),
+            bake(net, rop, "grass_patches", GRASS_PATCHES, 512, 512, "L", GRASS_OUT)]
+    for n, im in zip(("asphalt_color", "asphalt_rough", "asphalt_normal", "paint_wear", "arrows",
+                      "grass_color", "grass_rough", "grass_normal", "grass_patches"), made):
         ex = im.getextrema()
         print("%-15s %dx%d %s %s" % (n, im.size[0], im.size[1], im.mode, ex))
     net.destroy()

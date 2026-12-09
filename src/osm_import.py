@@ -40,11 +40,11 @@ def _open(url, data=None, timeout=200):
         return r.read()
 
 
-def fetch_overpass(box, opener=None, servers=OVERPASS, tries=4, wait=3.0):
-    """The Overpass answer (a dict) for box = (s, w, n, e). Tries the servers in turn; SystemExit-free: raises
-    RuntimeError with the last error when all fail."""
+def fetch_overpass(box, opener=None, servers=OVERPASS, tries=4, wait=3.0, query=None):
+    """The Overpass answer (a dict) for box = (s, w, n, e) (1.37: or for `query`, any Overpass QL). Tries the servers in turn;
+    SystemExit-free: raises RuntimeError with the last error when all fail."""
     opener = opener or _open
-    body = urllib.parse.urlencode({"data": overpass_query(*box)}).encode()
+    body = urllib.parse.urlencode({"data": query or overpass_query(*box)}).encode()
     err = None
     for attempt in range(tries):
         try:
@@ -368,12 +368,13 @@ def _bounds_m(box, origin):
     return [x0, z0, x1, z1]
 
 
-def import_tiled(box, folder, opener=None, progress=None, cancel=None, tile_m=TILE_M, wait=1.0):
+def import_tiled(box, folder, opener=None, progress=None, cancel=None, tile_m=TILE_M, wait=1.0, sel=None, layers=None, clean=False, feather=0.0):
     """Download box = (s, w, n, e) in tiles into `folder`: one GeoJSON per tile (all with the whole map's origin, so they line up)
     and index.json (origin, tiles with their box, extent in metres, feature and building counts, done). Finished tiles are kept: a
     second call fetches only the missing ones. progress(done, total, tile file) after each tile; cancel() -> True stops after the
     current one (the index says "partial"). A building belongs to the tile that holds its centre; roads and areas are cut at the
-    tile edges. Returns the index."""
+    tile edges. 1.37: with a selection `sel` (see sel_inside) the features are masked to it and a tile outside it is not fetched;
+    `layers` and `clean` as mask_doc. Returns the index."""
     check_box(box)
     s, w, n, e = box
     os.makedirs(folder, exist_ok=True)
@@ -398,7 +399,12 @@ def import_tiled(box, folder, opener=None, progress=None, cancel=None, tile_m=TI
         if not entry["done"]:
             if cancel is not None and cancel():
                 break
-            doc = geojson_doc(fetch_overpass(tuple(entry["box"]), opener, wait=wait), tuple(entry["box"]), "Map window", origin=[w, s])
+            if sel and not sel_touches(sel, entry["box"]):  # 1.37: outside the selection: an empty tile, nothing asked for
+                doc = geojson_doc({"elements": []}, tuple(entry["box"]), "Map window", origin=[w, s])
+            else:
+                doc = geojson_doc(fetch_overpass(tuple(entry["box"]), opener, wait=wait), tuple(entry["box"]), "Map window", origin=[w, s])
+            if sel or layers is not None or clean:
+                doc = mask_doc(doc, sel, layers, clean, feather)
             for feat in doc["features"]:  # a street or park cut at the tile edges is one piece per tile: each piece its own id
                 if not feat["properties"].get("building"):
                     feat["id"] = "%s@%d_%d" % (feat["id"], entry["i"], entry["j"])
@@ -502,12 +508,265 @@ def snap_rect(index, a, b):
     return (min(ta[0], tb[0]), min(ta[1], tb[1]), max(ta[0], tb[0]), max(ta[1], tb[1]))
 
 
-def import_area(box, dst, opener=None):
-    """Download box = (s, w, n, e), convert and write the GeoJSON to dst. Returns (feature count, dropped)."""
+def import_area(box, dst, opener=None, sel=None, layers=None, clean=False, feather=0.0):
+    """Download box = (s, w, n, e), convert and write the GeoJSON to dst. Returns (feature count, dropped). 1.37: masked to the
+    selection `sel`, the `layers` kept and `clean` as mask_doc."""
     doc = geojson_doc(fetch_overpass(box, opener), box, "Map window")
+    if sel or layers is not None or clean:
+        doc = mask_doc(doc, sel, layers, clean, feather)
     if not doc["features"]:
         raise RuntimeError("OpenStreetMap has no streets or buildings in that area. Pick another place.")
     os.makedirs(os.path.dirname(os.path.abspath(dst)), exist_ok=True)
     with open(dst, "w", encoding="utf-8") as fh:
         json.dump(doc, fh, ensure_ascii=False, separators=(",", ":"))
     return len(doc["features"]), doc["metropolaris"]["import"]["dropped"]
+
+
+# ---------------------------------------------------------------- 1.37 OSM Terminal: free selections, layers, admin areas
+MAP_LAYERS = ("roads", "buildings", "landuse", "water")
+CLEAN_MIN_M2, CLEAN_MIN_M = 12.0, 5.0  # Process Clean: drops buildings smaller and street pieces shorter than this
+
+
+def _pip(p, ring):
+    """Even-odd: is p (lon, lat) inside the ring [(lon, lat)]?"""
+    inside, x, y = False, p[0], p[1]
+    for i in range(len(ring)):
+        (x1, y1), (x2, y2) = ring[i - 1], ring[i]
+        if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1:
+            inside = not inside
+    return inside
+
+
+def sel_inside(sel, lon, lat):
+    """The selection is a list of shapes [(op, ring[, tag])], op "+" adds, "-" erases, in order (a later shape wins where they
+    overlap); rings are [(lon, lat)]. True when the point is selected."""
+    v = False
+    for sh in sel:
+        if _pip((lon, lat), sh[1]):
+            v = sh[0] == "+"
+    return v
+
+
+def sel_box(sel):
+    """(s, w, n, e) around the added shapes, or None."""
+    pts = [p for sh in sel if sh[0] == "+" for p in sh[1]]
+    if not pts:
+        return None
+    return min(p[1] for p in pts), min(p[0] for p in pts), max(p[1] for p in pts), max(p[0] for p in pts)
+
+
+def sel_touches(sel, box):
+    """Does an added shape reach into box = (s, w, n, e)? (box tests: a cheap filter, never a false no)"""
+    s, w, n, e = box
+    for sh in sel:
+        if sh[0] == "+":
+            xs, ys = [p[0] for p in sh[1]], [p[1] for p in sh[1]]
+            if min(xs) <= e and max(xs) >= w and min(ys) <= n and max(ys) >= s:
+                return True
+    return False
+
+
+def box_ring(box):
+    s, w, n, e = box
+    return [(w, s), (e, s), (e, n), (w, n)]
+
+
+def disc_ring(lon, lat, radius_m, n=20):
+    """A brush dab: an n-gon of radius_m metres around (lon, lat)."""
+    kx, ky = 111320.0 * math.cos(math.radians(lat)), 110574.0
+    return [(lon + radius_m * math.cos(2 * math.pi * k / n) / kx, lat + radius_m * math.sin(2 * math.pi * k / n) / ky) for k in range(n)]
+
+
+def smooth_ring(ring, passes=2):
+    """Chaikin corner cutting (Smooth Boundary)."""
+    for _ in range(passes):
+        out = []
+        for i in range(len(ring)):
+            a, b = ring[i], ring[(i + 1) % len(ring)]
+            out += [(.75 * a[0] + .25 * b[0], .75 * a[1] + .25 * b[1]), (.25 * a[0] + .75 * b[0], .25 * a[1] + .75 * b[1])]
+        ring = out
+    return ring
+
+
+def sel_mask(sel, box, nx, ny):
+    """The selection on an nx x ny raster of box = (s, w, n, e) (rows south to north): a numpy bool array."""
+    import numpy as np
+    s, w, n, e = box
+    X, Y = np.meshgrid(w + (e - w) * (np.arange(nx) + .5) / nx, s + (n - s) * (np.arange(ny) + .5) / ny)
+    v = np.zeros(X.shape, bool)
+    for sh in sel:
+        q = np.asarray(sh[1], np.float64)
+        hit = np.zeros(X.shape, bool)
+        for (x1, y1), (x2, y2) in zip(q, np.roll(q, -1, axis=0)):
+            if y1 == y2:
+                continue
+            m = (y1 > Y) != (y2 > Y)
+            hit ^= m & (X < (x2 - x1) * (Y - y1) / (y2 - y1) + x1)
+        v = np.where(hit, sh[0] == "+", v)
+    return v
+
+
+def sel_stats(sel, res=200):
+    """(area m2, perimeter m) of the selection, counted on a raster of its box, res cells on the long side (Selection Info)."""
+    import numpy as np
+    box = sel_box(sel)
+    if box is None:
+        return 0.0, 0.0
+    wm, hm = bbox_size_m(*box)
+    if wm <= 0 or hm <= 0:
+        return 0.0, 0.0
+    nx, ny = (res, max(1, int(res * hm / wm))) if wm >= hm else (max(1, int(res * wm / hm)), res)
+    g = np.pad(sel_mask(sel, box, nx, ny), 1)
+    cw, ch = wm / nx, hm / ny
+    per = np.count_nonzero(g[1:-1, 1:] != g[1:-1, :-1]) * ch + np.count_nonzero(g[1:, 1:-1] != g[:-1, 1:-1]) * cw
+    return float(g.sum() * cw * ch), float(per)
+
+
+def feature_layer(props, geom_type):
+    """The Layers check box a converted feature belongs to: roads, buildings, landuse or water."""
+    if props.get("building"):
+        return "buildings"
+    if props.get("natural") == "water" or props.get("waterway") or props.get("water"):
+        return "water"
+    if geom_type in ("LineString", "MultiLineString"):
+        return "roads"
+    return "landuse"
+
+
+def _feather_in(sel, lon, lat, feather_m):
+    if sel_inside(sel, lon, lat):
+        return True
+    if feather_m <= 0:
+        return False
+    return any(sel_inside(sel, x, y) for x, y in disc_ring(lon, lat, feather_m, 8))
+
+
+def _inside_runs(pts, sel, feather_m=0.0, step_m=15.0):
+    """The pieces of a polyline [(lon, lat)] inside the selection: each segment cut into steps of about step_m, runs of selected
+    points kept (a street crossing the border ends at the last step inside)."""
+    runs, cur = [], []
+    for a, b in zip(pts, pts[1:]):
+        wm, hm = bbox_size_m(min(a[1], b[1]), min(a[0], b[0]), max(a[1], b[1]), max(a[0], b[0]))
+        k = max(1, int(math.hypot(wm, hm) / step_m))
+        for q in range(k + (1 if b is pts[-1] else 0)):
+            p = (a[0] + (b[0] - a[0]) * q / k, a[1] + (b[1] - a[1]) * q / k)
+            if _feather_in(sel, p[0], p[1], feather_m):
+                cur.append(p)
+            else:
+                if len(cur) > 1:
+                    runs.append(cur)
+                cur = []
+    if len(cur) > 1:
+        runs.append(cur)
+    return [[r[0]] + [p for p, q in zip(r[1:], r) if p != q] for r in runs]
+
+
+def _ring_m2(ring):
+    if len(ring) < 3:
+        return 0.0
+    lat = sum(p[1] for p in ring) / len(ring)
+    kx, ky = 111320.0 * math.cos(math.radians(lat)), 110574.0
+    return abs(sum(a[0] * kx * b[1] * ky - b[0] * kx * a[1] * ky for a, b in zip(ring, ring[1:] + ring[:1]))) / 2
+
+
+def _line_m(pts):
+    return sum(math.hypot(*bbox_size_m(min(a[1], b[1]), min(a[0], b[0]), max(a[1], b[1]), max(a[0], b[0]))) for a, b in zip(pts, pts[1:]))
+
+
+def mask_doc(doc, sel=None, layers=None, clean=False, feather_m=0.0):
+    """A Metropolaris GeoJSON doc masked to the selection `sel` (None: all of it): buildings and areas by their centre, streets
+    and waterways cut to their pieces inside (feather_m: a margin around the selection); only the features of `layers`
+    (MAP_LAYERS; None: all); with `clean`, buildings under CLEAN_MIN_M2 and street pieces under CLEAN_MIN_M dropped. The
+    selection is kept in the doc's metropolaris block."""
+    keep = set(MAP_LAYERS if layers is None else layers)
+    out, cut = [], 0
+    for f in doc["features"]:
+        g, props = f["geometry"], f["properties"]
+        if feature_layer(props, g["type"]) not in keep:
+            cut += 1
+            continue
+        if g["type"] == "Polygon":
+            ring = [tuple(p) for p in g["coordinates"][0][:-1]]
+            if clean and props.get("building") and _ring_m2(ring) < CLEAN_MIN_M2:
+                cut += 1
+                continue
+            if sel:
+                c = (sum(p[0] for p in ring) / len(ring), sum(p[1] for p in ring) / len(ring))
+                if not _feather_in(sel, c[0], c[1], feather_m):
+                    cut += 1
+                    continue
+            out.append(f)
+        elif g["type"] in ("LineString", "MultiLineString"):
+            parts = [g["coordinates"]] if g["type"] == "LineString" else g["coordinates"]
+            parts = [[tuple(p) for p in part] for part in parts]
+            if sel:
+                parts = [r for part in parts for r in _inside_runs(part, sel, feather_m)]
+            if clean:
+                parts = [part for part in parts if _line_m(part) >= CLEAN_MIN_M]
+            if not parts:
+                cut += 1
+                continue
+            geom = ({"type": "LineString", "coordinates": [list(p) for p in parts[0]]} if len(parts) == 1 else
+                    {"type": "MultiLineString", "coordinates": [[list(p) for p in part] for part in parts]})
+            out.append(dict(f, geometry=geom))
+        else:
+            out.append(f)
+    meta = dict(doc.get("metropolaris", {}))
+    imp = dict(meta.get("import", {}), clip="selection" if sel else meta.get("import", {}).get("clip", "bbox"),
+               layers=sorted(keep), process="clean" if clean else "raw", masked_out=cut)
+    meta["import"] = imp
+    if sel:
+        meta["selection"] = [[sh[0], [list(p) for p in sh[1]]] for sh in sel]
+    return dict(doc, metropolaris=meta, features=out)
+
+
+def geocode_places(text, opener=None, limit=5):
+    """1.37 place search with outlines: [{"name", "box" (s, w, n, e), "osm_type", "osm_id", "rings"}]; rings are the outer rings
+    [(lon, lat)] of the place's polygon (a city's border), [] for a point."""
+    opener = opener or _open
+    url = NOMINATIM + "?" + urllib.parse.urlencode({"q": text, "format": "json", "limit": limit, "polygon_geojson": 1,
+                                                    "polygon_threshold": 0.0005})
+    out = []
+    for r in json.loads(opener(url, None, 30) if opener is _open else opener(url, None)):
+        s, n, w, e = (float(v) for v in r["boundingbox"])
+        g = r.get("geojson") or {}
+        polys = [g["coordinates"]] if g.get("type") == "Polygon" else g.get("coordinates", []) if g.get("type") == "MultiPolygon" else []
+        rings = [[tuple(p[:2]) for p in poly[0][:-1]] for poly in polys if poly and len(poly[0]) > 3]
+        out.append(dict(name=r.get("display_name", text), box=(s, w, n, e), osm_type=r.get("osm_type", ""),
+                        osm_id=int(r.get("osm_id", 0) or 0), rings=rings))
+    return out
+
+
+def admin_query(osm_type, osm_id, levels=(7, 8, 9, 10)):
+    """Overpass QL: the administrative areas (admin_level in `levels`) inside an OSM relation or way (a city), with geometry."""
+    area = osm_id + (3600000000 if osm_type == "relation" else 2400000000)
+    return ('[out:json][timeout:120];area(%d)->.a;rel(area.a)["boundary"="administrative"]["admin_level"~"^(%s)$"];out body geom;'
+            % (area, "|".join(str(l) for l in levels)))
+
+
+def admin_areas(osm):
+    """[{"id", "name", "level", "rings"}] of the administrative relations of an Overpass answer: outer member ways stitched into
+    rings [(lon, lat)]; a relation without a closed ring is left out. Sorted by level, then name."""
+    out = []
+    for e in osm.get("elements", ()):
+        t = e.get("tags", {})
+        if e.get("type") != "relation" or t.get("boundary") != "administrative":
+            continue
+        outer = [[(g["lon"], g["lat"]) for g in m["geometry"]] for m in e.get("members", ())
+                 if m.get("type") == "way" and m.get("role", "outer") in ("outer", "") and m.get("geometry")]
+        rings = [r[:-1] for r in stitch(outer)[0] if len(r) > 3]
+        if rings:
+            out.append(dict(id="relation/%d" % e["id"], name=t.get("name:en") or t.get("name") or "relation %d" % e["id"],
+                            level=int(t.get("admin_level", 0) or 0), rings=rings))
+    return sorted(out, key=lambda a: (a["level"], a["name"]))
+
+
+def fetch_admin(osm_type, osm_id, opener=None, levels=(7, 8, 9, 10)):
+    """The admin areas inside a place (admin_areas of the Overpass answer)."""
+    return admin_areas(fetch_overpass(None, opener, query=admin_query(osm_type, osm_id, levels)))
+
+
+def estimate_mb(area_m2, layers=MAP_LAYERS):
+    """A rough download size (MB) for Selection Info: about 2 MB per km2 of dense city with every layer, split by layer."""
+    share = {"roads": .3, "buildings": .55, "landuse": .05, "water": .1}
+    return area_m2 / 1e6 * 2.0 * sum(share[l] for l in layers)

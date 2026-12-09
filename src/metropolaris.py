@@ -83,6 +83,7 @@ MATS = {"concrete": ((.55, .54, .52), .8, 0, None, None), "grass": ((.16, .36, .
         "iron": ((.1, .1, .1), .6, .8, None, None), "tactile": ((.85, .68, .1), .7, 0, None, None),
         "cabinet": ((.33, .38, .36), .5, .3, None, None), "signal": ((.02, .02, .02), .4, 0, (1, .25, .1), "sign"),
         "glass_dark": ((.05, .07, .1), .1, 0, None, None), "stone": ((.66, .62, .56), .75, 0, None, None),
+        "flower": ((.82, .3, .45), .6, 0, None, None),  # 1.37 Vegetation proxies
         "shop": ((.12, .14, .15), .1, 0, (1, .85, .6), "window"),
         "awning_0": ((.55, .08, .06), .8, 0, None, None), "awning_1": ((.08, .32, .18), .8, 0, None, None),
         "awning_2": ((.1, .12, .32), .8, 0, None, None),
@@ -213,7 +214,7 @@ def vary_lot(P, zone, rid, l, l0):
 # camera distance (m) beyond which a layer is not generated, when a detail camera is set
 LOD_DIST = dict(lights=2500, furniture=400, trees=1800, vehicles=900, people=350, rooftop=1000, props=300,
                 facade=1200, roaddetail=300, utilities=1500, signals=1200, cables=800, weathering=900, micro=300,
-                promenade=1500, paint=700, rails=800)  # 1.23 11 Dress: lamps, benches and a railing along the water; 1.36 paint: the viewport stripes; 1.37 rails: a railway's sleepers
+                promenade=1500, paint=700, rails=800, vegetation=900)  # 1.37 vegetation: every Planting layer; 1.23 11 Dress: lamps, benches and a railing along the water; 1.36 paint: the viewport stripes; 1.37 rails: a railway's sleepers
 DEFAULTS = dict(city_root="/World/City", tile_size=250.0, seed_layout=1, level_height=8.0, road_width=8.0,
                 sidewalk=3.0, deck_thickness=1.0, support_spacing=30.0, lot_frontage=26.0, lot_depth=28.0,
                 lot_rows=6, lot_method="frontage", lay_facades=0, region="generic", min_height=12.0, max_height=120.0, skyline_radius=180.0, seed_massing=1,
@@ -232,6 +233,7 @@ DEFAULTS = dict(city_root="/World/City", tile_size=250.0, seed_layout=1, level_h
                 authored="", rules_zones="", bp_preview="",
                 fill_on=0, fill_density=40.0, fill_min=10.0, fill_max=40.0, fill_gap=4.0, seed_fill=1, fill_shapes=0.0,
                 lay_promenade=0, promenade_spacing=25.0, dress_curb=0.0,  # 1.23 11 Dress
+                grass_tex=0, grass_tile=4.0, plantings=[], veg_default="",  # 1.37 Vegetation: off in the pure API
                 deploy="off", deploy_assets=[],  # 1.27 Deploy: off = the blocking city
                 # 1.28 Atmosphere (read by the atmosphere node, ATMO_ONLY): off in the pure API
                 atmo_on=0, atmo_intensity=1.0, atmo_quality="preview", atmo_animate=0, atmo_wind_dir=0.0,
@@ -537,8 +539,8 @@ def deploy_models(snapshot):
             m["landmark"] = True
         if e["district"] == "street":
             street.setdefault(e["type"], []).append(m)
-        elif e["district"] == "park":
-            street.setdefault("park_tree", []).append(m)
+        elif e["district"] == "park":  # 1.37: park_<type>: the Vegetation layers of that type (park_tree: also the old park trees)
+            street.setdefault("park_" + (e.get("type") or "tree"), []).append(m)
         else:
             m.update({k: (float(e[k]) if k == "frontage" else e[k]) for k in ("frontage", "corner", "entrance") if e.get(k)})
             bank.append(dict(m, zone=e["district"], type=ml.FAMILY_OF_TYPE.get(e["type"], e["type"]) if e["type"] else "any",
@@ -1702,6 +1704,12 @@ PROXY = {
     "bin": [(_prism([(-.3, .3, 0, .9, -.25, .25)]), "bin")],
     "bench": [(_prism([(-.9, .9, .4, .5, -.25, .2), (-.9, .9, .5, .95, .15, .25), (-.85, -.75, 0, .4, -.2, .2), (.75, .85, 0, .4, -.2, .2)]), "wood")],
     "tree": [(_tree_mesh(), "foliage")],
+    # 1.37 Vegetation: the built-in plants (a Planting layer of a type the Library has no Park asset for)
+    "shrub": [(_prism([(-.6, .6, 0, .9, -.6, .6), (-.4, .4, .9, 1.2, -.4, .4)]), "foliage")],
+    "flower": [(_prism([(-.02, .02, 0, .35, -.02, .02)]), "foliage"), (_prism([(-.12, .12, .35, .45, -.12, .12)]), "flower")],
+    "grasstuft": [(_prism([(-.15, .15, 0, .45, -.15, .15)]), "foliage")],
+    "rock": [(_prism([(-.5, .5, 0, .45, -.4, .4), (-.3, .3, .45, .65, -.25, .25)]), "stone")],
+    "hedge": [(_prism([(-1, 1, 0, 1.2, -.4, .4)]), "foliage")],
     "ac": [(_prism([(-1, 1, 0, 1.4, -1.5, 1.5), (-.6, .6, 1.4, 1.6, -.6, .6)]), "metal")],
     "crate": [(_prism([(-.45, .45, 0, .9, -.45, .45)]), "wood")],
     "bag": [(_prism([(-.3, .3, 0, .6, -.3, .3)]), "trashbag")],
@@ -2242,6 +2250,7 @@ def _facade_mat(kind, R):
 
 STREET_TEXTURES = ("asphalt_color.png", "asphalt_rough.png", "asphalt_normal.png", "paint_wear.png", "arrows.png")  # textures/street/
 ROAD_TILE = 6.0  # m: one repeat of the asphalt textures
+GRASS_TEXTURES = ("grass_color.png", "grass_rough.png", "grass_normal.png", "grass_patches.png")  # 1.37 textures/grass/
 ARROW_CELLS = 5  # arrows.png: straight, left, right, straight + right, straight + left; a cell is 1.4 m wide and 4.2 m long on the street
 
 
@@ -2363,6 +2372,44 @@ class _MX:
         return h
 
 
+def grass_tex_dir(street_dir):
+    """1.37: textures/grass beside the street textures' folder, "" when its files are not all there (the lawn stays flat green)."""
+    d = os.path.join(os.path.dirname(street_dir), "grass") if street_dir else ""
+    return d.replace("\\", "/") if d and all(os.path.isfile(os.path.join(d, n)) for n in GRASS_TEXTURES) else ""
+
+
+def _grass_material(stage, path, P):
+    """1.37 Vegetation: the lawn of every green area. Baked grass (colour, roughness, normal) projected in world XZ, one repeat every
+    Grass Tile metres (no UVs needed), with dry patches from a slow texture repeating every 60 m. None without the textures."""
+    tex = grass_tex_dir(P.get("street_tex") or street_tex_dir())
+    if not tex:
+        return None
+    mat = UsdShade.Material.Define(stage, path)
+    mat.GetPrim().SetCustomDataByKey("displayColor", Gf.Vec3f(*MATS["grass"][0]))  # _display_colors: the viewport colour
+    g = _MX(stage, path)
+    F, V3, C3 = Sdf.ValueTypeNames.Float, Sdf.ValueTypeNames.Float3, Sdf.ValueTypeNames.Color3f
+    x, _, z = g.split(g.n("ND_position_vector3", V3, space="world"), 3)
+    tile = max(.25, float(P.get("grass_tile", 4.0)))
+    per = dict(uaddressmode="periodic", vaddressmode="periodic")
+    tc = g.vec2(g.div(x, tile), g.div(z, tile))
+    col = g.image("%s/grass_color.png" % tex, "color3", tc, **per)
+    dry = g.image("%s/grass_patches.png" % tex, "float", g.vec2(g.div(x, 60.0), g.div(z, 60.0)), **per)
+    tint = g.n("ND_multiply_color3", C3, in1=col, in2=_K(Gf.Vec3f(1.45, 1.2, .62), C3))
+    col = g.n("ND_mix_color3", C3, bg=col, fg=tint, mix=g.n("ND_convert_float_color3", C3, **{"in": g.mul(dry, .55)}))
+    rough = g.image("%s/grass_rough.png" % tex, "float", tc, **per)
+    normal = g.n("ND_normalmap", V3, **{"in": g.image("%s/grass_normal.png" % tex, "vector3", tc, **per)})
+    sh = UsdShade.Shader.Define(stage, path + "/surface")
+    sh.CreateIdAttr("ND_standard_surface_surfaceshader")
+    sh.CreateInput("base", F).Set(1.0)
+    sh.CreateInput("base_color", C3).ConnectToSource(col.sh.ConnectableAPI(), col.name)
+    sh.CreateInput("specular_roughness", F).ConnectToSource(rough.sh.ConnectableAPI(), rough.name)
+    sh.CreateInput("specular", F).Set(.3)
+    sh.CreateInput("metalness", F).Set(0.0)
+    sh.CreateInput("normal", V3).ConnectToSource(normal.sh.ConnectableAPI(), normal.name)
+    mat.CreateSurfaceOutput("mtlx").ConnectToSource(sh.ConnectableAPI(), "out")
+    return mat
+
+
 def _road_material(stage, path, P):
     """1.35: the street surface. Asphalt from baked tileable textures (colour, roughness, normal) and every marking drawn procedurally
     from the ribbon's primvars (_street_primvars): st = (metres along, across), mk_d = metres from the start / to the end of the stretch
@@ -2456,6 +2503,8 @@ def _looks(stage, root, top, P):
         if name == "road" and P["look"] != "clay":  # 1.35: textured asphalt with procedural paint
             _road_material(stage, "%s/Looks/road" % root, P)
             continue
+        if name == "grass" and P["grass_tex"] and P["look"] != "clay" and _grass_material(stage, "%s/Looks/grass" % root, P):
+            continue  # 1.37: the textured lawn
         emit = {"sign": look[5] * P["sign_intensity"], "window": look[6], None: 0.0}[esrc] if P["look_on"] else 0.0  # 1.33 Lookdev off: no glow
         if P["look"] == "clay":
             col, rough, metal = (.5, .5, .5), .7, 0
@@ -2512,9 +2561,9 @@ def _looks(stage, root, top, P):
 _LOT_CACHE = {}
 _TILE_CACHE = {}  # one entry: the last authored tiles, for look-only edits
 STATIC_DRESSING = {"StreetLights", "Furniture", "StreetTrees", "Vehicles", "People", "Utilities", "Signals", "Cables", "Micro",
-                   "Promenade"}
+                   "Promenade", "Vegetation"}
 LOOK_ONLY = {"look", "look_on", "sign_intensity", "road_wear", "atmo_sky", "atmo_fog", "fog_visibility", "fog_height", "fog_color", "publish_dir",
-             "override_layer"}
+             "override_layer", "grass_tex", "grass_tile"}
 # applied by optimize() after the tile caches: changing them reuses the cached tiles
 OPTIMIZE_ONLY = {"cam_on", "cam_prim", "cam_frame", "cam_frustum", "cam_margin", "cam_behind", "cam_behind_keep", "cam_distcull",
                  "cam_maxdist", "cam_density", "cam_dnear", "cam_dfar", "cam_dmin", "cam_seed", "lod_on", "lod_by", "lod_d1", "lod_d2",
@@ -2675,7 +2724,7 @@ def atmo_apply_preset(node):
 
 
 # 1.14: brush settings of the Interactive Mode viewer state; no node reads them, so changing a brush never cooks
-UI_ONLY = {"var_group", "ia_mode", "ia_zone", "dp_zone", "dp_pick", "ia_radius", "ia_strength", "ia_info", "ia_road_class", "ia_snap", "ia_road_type", "ia_road_mode", "ia_grid_snap", "ia_road_h", "ia_ikind",
+UI_ONLY = {"var_group", "ia_inspect", "ia_veg_planting", "veg_preset", "ia_mode", "ia_zone", "dp_zone", "dp_pick", "ia_radius", "ia_strength", "ia_info", "ia_road_class", "ia_snap", "ia_road_type", "ia_road_mode", "ia_grid_snap", "ia_road_h", "ia_ikind",
            "ia_shore_side", "ia_shore_island", "ia_shore_beach",  # 1.36
            "ia_stamp_src", "ia_stamp_fam",
            "ia_stamp_w", "ia_stamp_d", "ia_stamp_h", "ia_stamp_file", "ia_stamp_pick", "ia_stamp_size", "ia_stamp_rot",
@@ -3545,6 +3594,153 @@ def open_trees(site, roads, P):
     return out
 
 
+# 1.37 Vegetation: a Planting is a named stack of scatter layers (after Arraytron's biome rows). A layer: name, Library type
+# (VEG_TYPES: the Park category's types), density (items per 100 m2), spacing (min distance inside the layer), clearance (later
+# layers keep this far from its items), edge (none nearer the area border; a soft ramp to twice that), clump (0..1 noise
+# thinning: groups and glades) and clump_size (m), smin / smax (scale), turn (0..1 of a full random turn), seed, on.
+VEG_TYPES = ("tree", "shrub", "flower", "grass", "rock", "hedge")
+VEG_LAYER = dict(name="layer", type="tree", density=1.0, spacing=4.0, clearance=0.0, edge=2.0, clump=0.3, clump_size=25.0,
+                 smin=.8, smax=1.2, turn=1.0, seed=0, on=1)
+VEG_KEYS = tuple(VEG_LAYER)
+VEG_MAX = 20000  # items per area and layer
+VEG_PRESETS = {
+    "City Park": [dict(name="canopy", type="tree", density=.8, spacing=7.0, clearance=3.0, edge=4.0, clump=.5, clump_size=30.0),
+                  dict(name="shrubs", type="shrub", density=3.0, spacing=2.0, clearance=1.0, edge=2.0, clump=.6, clump_size=15.0),
+                  dict(name="flowers", type="flower", density=6.0, spacing=.8, edge=3.0, clump=.85, clump_size=8.0, smin=.7, smax=1.1),
+                  dict(name="grass", type="grass", density=25.0, spacing=.5, edge=1.0, clump=.4, clump_size=6.0)],
+    "Formal Garden": [dict(name="hedges", type="hedge", density=1.5, spacing=3.0, clearance=1.5, edge=1.5, clump=0.0, turn=0.0, smin=1.0, smax=1.0),
+                      dict(name="clipped", type="tree", density=.5, spacing=8.0, clearance=2.5, edge=3.0, clump=0.0, smin=.6, smax=.7),
+                      dict(name="flowers", type="flower", density=12.0, spacing=.6, edge=1.0, clump=.3, clump_size=5.0)],
+    "Meadow": [dict(name="trees", type="tree", density=.15, spacing=14.0, clearance=4.0, edge=6.0, clump=.3, smin=.9, smax=1.4),
+               dict(name="tall grass", type="grass", density=40.0, spacing=.45, edge=.5, clump=.5, clump_size=10.0, smin=1.0, smax=1.6),
+               dict(name="flowers", type="flower", density=10.0, spacing=.5, edge=1.0, clump=.7, clump_size=12.0)],
+    "Woodland": [dict(name="canopy", type="tree", density=2.5, spacing=4.5, clearance=2.0, edge=2.0, clump=.3, clump_size=40.0, smin=.9, smax=1.5),
+                 dict(name="understory", type="shrub", density=6.0, spacing=1.5, clearance=.8, edge=1.0, clump=.5, clump_size=12.0),
+                 dict(name="ground", type="grass", density=20.0, spacing=.5, edge=.5, clump=.6, clump_size=8.0),
+                 dict(name="rocks", type="rock", density=.6, spacing=3.0, edge=1.0, clump=.7, clump_size=20.0, smin=.5, smax=1.6)]}
+
+
+def veg_layer(**kw):
+    """A Planting layer with every key (VEG_LAYER's defaults for the missing ones). ValueError for an unknown key or type."""
+    bad = set(kw) - set(VEG_KEYS)
+    if bad:
+        raise ValueError("Vegetation layer: unknown %s (use %s)" % (", ".join(sorted(bad)), ", ".join(VEG_KEYS)))
+    out = dict(VEG_LAYER, **kw)
+    if out["type"] not in VEG_TYPES:
+        raise ValueError("Vegetation layer %s: type %r (use %s)" % (out["name"], out["type"], ", ".join(VEG_TYPES)))
+    return out
+
+
+def veg_preset(name):
+    """The layers of a built-in Planting (VEG_PRESETS), every key filled."""
+    return [veg_layer(**l) for l in VEG_PRESETS[name]]
+
+
+def _vhash(*cols):
+    """Stable uint64 hash per row of the integer columns (splitmix64 mix); /2**64 gives 0..1."""
+    h = np.zeros(np.shape(cols[0]), np.uint64)
+    with np.errstate(over="ignore"):
+        for c in cols:
+            h = h ^ (np.asarray(c).astype(np.int64).astype(np.uint64) + np.uint64(0x9E3779B97F4A7C15) + (h << np.uint64(6)) + (h >> np.uint64(2)))
+            h = (h ^ (h >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
+            h = (h ^ (h >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
+            h = h ^ (h >> np.uint64(31))
+    return h
+
+
+def _vrand(*cols):
+    return (_vhash(*cols) >> np.uint64(11)).astype(np.float64) / float(1 << 53)
+
+
+def _veg_noise(x, z, size, salt):
+    """Smooth value noise 0..1 at (x, z) (arrays), features about `size` m."""
+    gx, gz = np.asarray(x) / max(size, .1), np.asarray(z) / max(size, .1)
+    i, j = np.floor(gx).astype(np.int64), np.floor(gz).astype(np.int64)
+    fx, fz = gx - i, gz - j
+    fx, fz = fx * fx * (3 - 2 * fx), fz * fz * (3 - 2 * fz)
+    v = lambda a, b: _vrand(i + a, j + b, np.full(i.shape, salt))
+    return (v(0, 0) * (1 - fx) + v(1, 0) * fx) * (1 - fz) + (v(0, 1) * (1 - fx) + v(1, 1) * fx) * fz
+
+
+def veg_scatter(ring, layers, seed, area_id="a", holes=(), keep=None):
+    """1.37 Vegetation: scatter the Planting `layers` (veg_layer dicts, in order) over the polygon `ring` [(x, z)].
+    Returns {layer name: [(id, x, z, yaw, scale)]}. Candidates sit on a fixed jittered grid (cell = the layer's spacing, at least
+    1 m) with several numbered candidates per cell, each with its own stable value u from (seed, area, layer, cell, number): a
+    candidate is kept while u is under the density, so a higher density only adds items and the ids stay. Kept candidates must
+    be inside the ring, outside every hole ring, pass `keep(xs, zs)` (bool array; roads, water), the edge ramp and the clumping
+    noise, then (in u order, so the earlier ones never move) the spacing to their own layer and the clearance of earlier layers."""
+    ring = [tuple(map(float, p)) for p in ring]
+    if len(ring) > 3 and ring[0] == ring[-1]:
+        ring = ring[:-1]
+    if len(ring) < 3:
+        return {}
+    x0, z0 = min(p[0] for p in ring), min(p[1] for p in ring)
+    x1, z1 = max(p[0] for p in ring), max(p[1] for p in ring)
+    loop = [(x, 0.0, z) for x, z in ring + ring[:1]]
+    out, placed = {}, []  # placed: (points (n, 2), clearance) of the earlier layers
+    for L in layers:
+        L = veg_layer(**L)
+        name = str(L["name"]).strip() or L["type"]
+        if not L["on"] or L["density"] <= 0:
+            out[name] = []
+            continue
+        salt = zlib.crc32(("%s:veg:%s:%s:%s" % (seed, area_id, name, L["seed"])).encode())
+        c = max(1.0, float(L["spacing"]))
+        per = L["density"] * c * c / 100.0  # expected kept candidates per cell
+        m = int(math.ceil(per))
+        i = np.arange(math.floor(x0 / c), math.floor(x1 / c) + 1, dtype=np.int64)
+        j = np.arange(math.floor(z0 / c), math.floor(z1 / c) + 1, dtype=np.int64)
+        if len(i) * len(j) * m > 4_000_000:  # a huge area at a high density: the densest candidates are dropped
+            m = max(1, 4_000_000 // (len(i) * len(j)))
+        I, J, M = (a.ravel() for a in np.meshgrid(i, j, np.arange(m, dtype=np.int64), indexing="ij"))
+        S = np.full(I.shape, salt, np.int64)
+        u = _vrand(I, J, M, S, np.zeros_like(I)) + M  # candidate k of a cell is kept while k + u < per
+        ok = u < per
+        xs = (I + _vrand(I, J, M, S, np.ones_like(I))) * c
+        zs = (J + _vrand(I, J, M, S, np.full(I.shape, 2))) * c
+        ok &= (xs >= x0) & (xs <= x1) & (zs >= z0) & (zs <= z1)
+        I, J, M, S, u, xs, zs = (a[ok] for a in (I, J, M, S, u, xs, zs))
+        ok = _inside(ring, xs, zs)
+        for h in holes:
+            ok &= ~_inside(h, xs, zs)
+        if keep is not None and ok.any():
+            ok &= keep(xs, zs)
+        I, J, M, S, u, xs, zs = (a[ok] for a in (I, J, M, S, u, xs, zs))
+        r3 = _vrand(I, J, M, S, np.full(I.shape, 3))
+        if L["edge"] > 0 and len(xs):
+            d = _line_dists(xs, zs, loop)
+            ok = (d >= L["edge"]) & (r3 < np.clip((d - L["edge"]) / L["edge"], 0, 1) * 2)
+        else:
+            ok = np.ones(xs.shape, bool)
+        if L["clump"] > 0 and len(xs):
+            n = _veg_noise(xs, zs, L["clump_size"], salt)
+            ok &= _vrand(I, J, M, S, np.full(I.shape, 4)) < np.clip(1 - L["clump"] + L["clump"] * (2 * n - .5), 0, 1)
+        I, J, M, S, u, xs, zs = (a[ok] for a in (I, J, M, S, u, xs, zs))
+        order = np.argsort(u, kind="stable")
+        sp, grid, keep_k = float(L["spacing"]), {}, []
+        cell = max(sp, .5)
+        for k in order:
+            x, z = float(xs[k]), float(zs[k])
+            if any(len(pts) and (((pts - (x, z)) ** 2).sum(1) < cl * cl).any() for pts, cl in placed if cl > 0):
+                continue
+            gi, gj = int(x // cell), int(z // cell)
+            if sp > 0 and any((x - a) ** 2 + (z - b) ** 2 < sp * sp for di in (-1, 0, 1) for dj in (-1, 0, 1)
+                              for a, b in grid.get((gi + di, gj + dj), ())):
+                continue
+            grid.setdefault((gi, gj), []).append((x, z))
+            keep_k.append(k)
+            if len(keep_k) >= VEG_MAX:
+                break
+        keep_k = np.array(sorted(keep_k), np.int64)
+        lk = _legal(name)
+        yaw = _vrand(I, J, M, S, np.full(I.shape, 5)) * 2 * math.pi * L["turn"]
+        sc = L["smin"] + (L["smax"] - L["smin"]) * _vrand(I, J, M, S, np.full(I.shape, 6))
+        out[name] = [("%s_%s_%d_%d_%d" % (area_id, lk, I[k], J[k], M[k]), float(xs[k]), float(zs[k]), float(yaw[k]), float(sc[k]))
+                     for k in keep_k]
+        placed.append((np.array([(it[1], it[2]) for it in out[name]], np.float64).reshape(-1, 2), float(L["clearance"])))
+    return out
+
+
 def lake_bridges(lines, site, water=()):
     """1.22: (road id, [(x, z), ...], width) per piece of a ground road over a lake's water. 1.32: `water` = more rings
     (the water of a map: rivers, bays, the sea) a road crosses the same way."""
@@ -3841,6 +4037,13 @@ def authored_load(text):
     out["removed"] = {}
     for k, v in dict(a.get("removed", {})).items():  # 1.36 Demolish: street assets removed one by one
         authored_remove_assets(out, [(k, p[0], p[1]) for p in v], True)
+    out["swapped"] = {}
+    for k, v in dict(a.get("swapped", {})).items():  # 1.37 Deploy anything: street assets and plants swapped one by one
+        for p in v:
+            authored_swap_assets(out, [(k, p[0], p[1])], p[2])
+    out["plantings"] = {}
+    for k, v in dict(a.get("plantings", {})).items():  # 1.37 Vegetation: green area id -> Planting name
+        authored_planting(out, [k], v)
     out["lookdev"] = {}
     for k, v in dict(a.get("lookdev", {})).items():  # 1.24 Lookdev
         if not isinstance(v, dict) or set(v) - set(LOOKDEV_KEYS):
@@ -3897,12 +4100,12 @@ def authored_dump(a):
              demolished=sorted(set(a["demolished"])), roads_removed=sorted(set(a["roads_removed"])),
              site={k: v for k, v in a.get("site", {}).items() if v and not (k == "cell" and v == FILL_CELL)},
              road_edits=a.get("road_edits", {}))
-    for k in ("site", "road_edits", "palettes", "dress", "lookdev", "edit", "removed"):
+    for k in ("site", "road_edits", "palettes", "dress", "lookdev", "edit", "removed", "swapped", "plantings"):
         if not a.get(k):
             a.pop(k, None)
     if not any(a.get(k) for k in ("zones", "height", "demolished", "locked", "roads", "roads_removed", "density", "districts",
                                   "reseed", "stamps", "styles", "overrides", "ground", "site", "road_edits", "palettes",
-                                  "dress", "lookdev", "edit", "removed")):
+                                  "dress", "lookdev", "edit", "removed", "swapped", "plantings")):
         return ""
     return json.dumps(a, sort_keys=True, separators=(",", ":"))
 
@@ -4307,16 +4510,212 @@ def authored_remove_assets(a, items, on=True):
     return a
 
 
+def authored_planting(a, ids, name=None):
+    """1.37 Vegetation: give the green areas `ids` (Blueprint park ids, park lot ids, park parcel ids) the Planting `name`, or (name
+    None or '') take their own Planting off (they get Default Planting again). Returns a."""
+    pl = a.setdefault("plantings", {})
+    if name is not None and not isinstance(name, str):
+        raise ValueError("A Planting is named by a string")
+    for i in ids:
+        if not isinstance(i, str) or not i:
+            raise ValueError("A green area id is a string, not %r" % (i,))
+        if name:
+            pl[i] = name.strip()
+        else:
+            pl.pop(i, None)
+    return a
+
+
+def plantings_of(node):
+    """1.37: the Plantings of a city node's Vegetation tab: [{"name", "layers": [veg_layer dicts]}] (layers off included)."""
+    out = []
+    for i in range(1, node.evalParm("plantings") + 1):
+        layers = []
+        for j in range(1, node.evalParm("vl_count%d" % i) + 1):
+            g = lambda k: node.parm("vl_%s%d_%d" % (k, i, j))
+            layers.append(veg_layer(**{k: (g(k).evalAsString() if k in ("name", "type") else g(k).eval()) for k in VEG_KEYS if g(k)}))
+        out.append(dict(name=node.evalParm("pl_name%d" % i).strip(), layers=layers))
+    return out
+
+
+def planting_add(node, preset="City Park", name=None):
+    """1.37 Vegetation tab: append a Planting with the layers of a built-in preset (VEG_PRESETS) to a city node; returns its name
+    (the preset's, numbered when it is taken)."""
+    have = {p["name"] for p in plantings_of(node)}
+    base = name or preset
+    name, k = base, 2
+    while name in have:
+        name, k = "%s %d" % (base, k), k + 1
+    i = node.evalParm("plantings") + 1
+    node.parm("plantings").set(i)
+    node.parm("pl_name%d" % i).set(name)
+    layers = veg_preset(preset)
+    node.parm("vl_count%d" % i).set(len(layers))
+    for j, L in enumerate(layers, 1):
+        for k_, v in L.items():
+            p = node.parm("vl_%s%d_%d" % (k_, i, j))
+            if p is not None:
+                p.set(v)
+    return name
+
+
+def authored_swap_assets(a, items, file=None):
+    """1.37 Deploy anything: swap street assets or plants one by one for the Library asset `file` (a USD file path), or (file None)
+    give them back what the city chose. `items`: [(layer, x, z)], the item of that layer standing at the point (by position, as
+    Demolish records it, so the record survives a changed street cache). The swapped item keeps its place and turn and takes the
+    asset at its real size. Returns a."""
+    sw = a.setdefault("swapped", {})
+    for layer, x, z in items:
+        if not isinstance(layer, str) or not layer or layer in NOT_ASSETS:
+            raise ValueError("Cannot swap a %r: use a street dressing or vegetation layer (lights, trees, furniture, vehicles, people ...)" % (layer,))
+        if file is not None and not (isinstance(file, str) and file.strip()):
+            raise ValueError("Swap needs an asset file")
+        pts = [p for p in sw.get(layer, ()) if abs(p[0] - float(x)) >= REMOVE_TOL or abs(p[1] - float(z)) >= REMOVE_TOL]
+        if file is not None:
+            pts.append([round(float(x), 2), round(float(z), 2), str(file).replace("\\", "/")])
+        if pts:
+            sw[layer] = sorted([list(p) for p in pts])
+        else:
+            sw.pop(layer, None)
+    return a
+
+
+def swap_model(file):
+    """1.37: the model entry (as deploy_models makes) of a swapped asset file: name sw_<digest>, its real size. ValueError when the
+    file does not open (asset_size)."""
+    w, h, d = asset_size(file)
+    return dict(name="sw_" + hashlib.sha1(file.encode("utf-8")).hexdigest()[:10], file=file, w=w, h=h, d=d, tris=0, lods=())
+
+
+def _apply_swaps(street, SW, specs):
+    """1.37: the street layers with the swapped items on their Library asset (specs gains its model); a file that does not open is
+    skipped (the item keeps its model)."""
+    out = dict(street)
+    for layer, recs in SW.items():
+        if layer not in out or layer in NOT_ASSETS:
+            continue
+        items = []
+        for it in out[layer]:
+            s = next((r for r in recs if abs(it[2][0] - r[0]) < REMOVE_TOL and abs(it[2][2] - r[1]) < REMOVE_TOL), None)
+            if s is not None:
+                try:
+                    m_ = swap_model(s[2])
+                except ValueError:
+                    s = None
+            if s is None:
+                items.append(it)
+                continue
+            specs[m_["name"]] = m_
+            lib = isinstance(specs.get(it[1]), dict)  # a Library model already faces +Z; a built-in one points along +X
+            items.append((it[0], m_["name"], it[2], it[3] + (0.0 if lib else LIB_YAW), (1, 1, 1)) + tuple(it[5:]))
+        out[layer] = items
+    return out
+
+
+VEG_PROXY = {"tree": "tree", "shrub": "shrub", "flower": "flower", "grass": "grasstuft", "rock": "rock", "hedge": "hedge"}
+
+
+def veg_areas(P, A, osite, park_lots, zone_of=None, flots=None):
+    """1.37 Vegetation: the green areas a Planting can dress: [(id, ring [(x, z)])]: the Blueprint parks (pk_###), the park lots
+    (lot id) and, on a parcel plan, the park parcels (parcel id; a park lot on its parcel is that parcel)."""
+    out = [(r["id"], [tuple(q) for q in r["pts"]]) for r in osite.get("parks", ())]
+    parcels = zone_of is not None and P["infill"] and P["lot_method"] == "parcels" and flots is None
+    if parcels:
+        for pid, pr in _LOT_CACHE.get("parcels", ()):
+            mid = (sum(q[0] for q in pr) / len(pr), sum(q[1] for q in pr) / len(pr))
+            if zone_of(mid) == "park":
+                out.append((pid, [tuple(q) for q in pr]))
+    for l in park_lots:
+        if not (parcels and l.get("parcel")):
+            out.append((l["id"], [tuple(q) for q in l["parcel"]] if l.get("parcel") else _corners(l["c"], l["t"], l["w"], l["d"])))
+    return out
+
+
+def green_area_at(x, z):
+    """1.37 Vegetation tool: the id of the green area of the last build holding the point (x, z), or None."""
+    for aid, ring in _LOT_CACHE.get("green_areas") or ():
+        if _in_poly((x, z), ring):
+            return aid
+    return None
+
+
+def veg_menu(node):
+    """1.37: the Planting menu (Default Planting, the tool's Planting): None, then the Vegetation tab's Plantings, as token, label."""
+    out = ["", "None"]
+    for p in plantings_of(node):
+        if p["name"]:
+            out += [p["name"], p["name"]]
+    return out
+
+
+def planting_add_button(node):
+    """1.37 Vegetation tab, Add Planting: append the chosen preset as a new Planting (one undo step)."""
+    import hou
+    with hou.undos.group("Metropolaris Add Planting"):
+        name = planting_add(node, node.parm("veg_preset").evalAsString())
+        if not node.evalParm("veg_default"):
+            node.parm("veg_default").set(name)
+    return name
+
+
+def planting_of(P, A, area_id):
+    """1.37: the Planting name an area gets: its own (authored["plantings"]) or Default Planting (veg_default); '' for none."""
+    names = {p.get("name") for p in P.get("plantings") or ()}
+    name = A.get("plantings", {}).get(area_id) or P.get("veg_default") or ""
+    return name if name in names else ""
+
+
+def _vegetation(P, A, osite, park_lots, zone_of, flots, polys, lines, choice, gy, hfun, wl, skey):
+    """1.37 Vegetation: ({"veg:<layer>": [(id, model, (x, y, z), yaw, scale)]}, planted area ids), cached on its inputs. A plant
+    takes a Library Park asset of its layer's type (Deploy; trees also the Street Dressing trees), else the built-in proxy."""
+    plant = {p["name"]: p["layers"] for p in P.get("plantings") or () if p.get("name")}
+    areas = veg_areas(P, A, osite, park_lots, zone_of, flots)
+    _LOT_CACHE["green_areas"] = areas  # green_area_at (the Vegetation tool)
+    use = [(aid, ring, planting_of(P, A, aid)) for aid, ring in areas]
+    use = [u for u in use if u[2]]
+    vkey = (skey, repr(sorted(plant.items())), repr(use), P["seed_dressing"]) if use else None
+    if vkey is not None and _LOT_CACHE.get("vkey") == vkey:
+        return _LOT_CACHE["veg_items"], {u[0] for u in use}
+    holes = [f["ring"] for f in polys if f["kind"] == "water"] + [r["pts"] for r in osite.get("lakes", ())]
+    out, types = {}, {}
+    for aid, ring, name in use:
+        if wl is not None and hfun is not None:
+            mid = (sum(q[0] for q in ring) / len(ring), sum(q[1] for q in ring) / len(ring))
+            if float(hfun(*mid)) < wl + .5:
+                continue
+        near_ = _open_roads(_ground_roads(lines), ring, 40.0 + P["sidewalk"])
+        got = veg_scatter(ring, plant[name], P["seed_dressing"], aid, holes, lambda xs, zs: _off_road(near_, xs, zs, P["sidewalk"]))
+        for L in plant[name]:
+            L = veg_layer(**L)
+            lname = str(L["name"]).strip() or L["type"]
+            ty = L["type"]
+            types[_legal(lname)] = ty
+            ms = choice.get("park_" + ty) or ((choice.get("park_tree") or choice.get("tree")) if ty == "tree" else None)
+            items = out.setdefault("veg:" + lname, [])
+            for iid, x, z, yaw, s in got.get(lname, ()):
+                q = (x, gy(x, z) if gy else 0.0, z)
+                if ms:
+                    items.append((iid, ms[zlib.crc32(iid.encode()) % len(ms)], q, yaw, (s, s, s)))
+                elif ty == "tree":
+                    h = 7.0 * s
+                    items.append((iid, "tree", q, yaw, (h * .7, h, h * .7)))
+                else:
+                    items.append((iid, VEG_PROXY[ty], q, yaw, (s, s, s)))
+    _LOT_CACHE.update(vkey=vkey, veg_items=out, veg_types=types)
+    return out, {u[0] for u in use}
+
+
 def _asset_arrays():
     """{layer: (ids, positions (n, 3))} of the street items of the last build, before anything was removed or thinned."""
     street = _LOT_CACHE.get("street") or {}
-    key = id(street)
+    veg = _LOT_CACHE.get("veg_items") or {}  # 1.37 Vegetation
+    key = (id(street), id(veg))
     if _ASSET_CACHE.get("key") != key:
         out = {}
-        for layer, items in street.items():
+        for layer, items in list(street.items()) + list(veg.items()):
             if layer not in NOT_ASSETS and items and len(items[0]) > 2 and not isinstance(items[0][1], (list, tuple)):
                 out[layer] = ([it[0] for it in items], np.array([it[2] for it in items], np.float64))
-        _ASSET_CACHE.update(key=key, arrays=out, ref=street)
+        _ASSET_CACHE.update(key=key, arrays=out, ref=(street, veg))
     return _ASSET_CACHE["arrays"]
 
 
@@ -4499,11 +4898,10 @@ def direct_fit(lot_w, lot_d, size):
 
 
 def direct_files(assets):
-    """1.32 Deploy Asset: the files of the Library assets (dicts of the Library) a building can take, in the order given:
-    the district building assets whose file exists. Street Dressing, park and Other assets are left out."""
-    ml = library_module()
-    return [str(a["file"]).replace("\\", "/") for a in assets
-            if ml.asset_placement(a)[0] not in (None, "street", "park") and os.path.isfile(str(a.get("file", "")))]
+    """1.32 Deploy Asset: the files of the Library assets (dicts of the Library) that can be dragged into the viewport, in the
+    order given: those whose file exists. 1.37: any category: dropped on a building it replaces the building, on a street asset or
+    a plant it swaps that item."""
+    return [str(a["file"]).replace("\\", "/") for a in assets if os.path.isfile(str(a.get("file", "")))]
 
 
 def edit_gen(ix, row):
@@ -5876,7 +6274,8 @@ STREET_PATHS = (("paint", "/Transport/Paint"), ("lights", "/Dressing/StreetLight
 # mp_category (1 + index in AOV_CATEGORIES: the Asset Library's categories), mp_type (1 + index in AOV_TYPES). 0 = none.
 AOV_VARS = ("building", "district", "category", "type")
 AOV_CATEGORIES = tuple(z.title() for z in ZONES) + ("Street Dressing", "Other")
-AOV_TYPES = ("tower", "office", "block", "house", "factory", "barn") + STREET_KINDS
+AOV_TYPES = ("tower", "office", "block", "house", "factory", "barn") + STREET_KINDS + tuple(
+    t_ for t_ in ("shrub", "flower", "grass", "rock", "hedge") if t_ not in STREET_KINDS)  # 1.37: the Vegetation types after the old ones
 AOV_FAMILY_TYPE = {"setback": "office"}  # a lot's family is its type, but the Library calls a setback an office
 AOV_STREET = {"StreetLights": "light", "Furniture": "bench", "StreetTrees": "tree", "Vehicles": "car", "People": "person",
               "Utilities": "props", "Signals": "light", "Micro": "props", "Promenade": "props", "Details": "props",
@@ -5892,6 +6291,9 @@ def aov_codes(root, ids, name):
     cat_street, cat_other = AOV_CATEGORIES.index("Street Dressing") + 1, len(AOV_CATEGORIES)
     sty = AOV_STREET.get(name)
     street = (cat_street, AOV_TYPES.index(sty) + 1) if sty in AOV_TYPES else None
+    vty = (_LOT_CACHE.get("veg_types") or {}).get(name[4:]) if name.startswith("Veg_") else None  # 1.37: a Vegetation layer
+    if vty:
+        street = (AOV_CATEGORIES.index("Park") + 1, AOV_TYPES.index(vty) + 1 if vty in AOV_TYPES else 0)
     memo, out = {}, np.zeros((4, len(ids)), np.int32)
     for k, i in enumerate(ids):
         c = memo.get(i)
@@ -6084,6 +6486,110 @@ def explain_lot(root, lid):
     stretched = src == "fill" or any("stretched" in r for r in why or ())
     return dict(id=lid, asset=asset, source=src, palette=pk, nofit=bool(nofit), reasons=list(why or [PICK_SOURCES[src]]),
                 stretched=stretched)
+
+
+# 1.37 Inspect: the Street Dressing type of a street layer (the Library type an asset of that layer has)
+STREET_LAYER_TYPE = {"lights": "light", "trees": "tree", "vehicles": "car", "people": "person", "furniture": "bench", "props": "props",
+                     "promenade": "props", "utilities": "props", "signals": "light", "micro": "props"}
+
+
+def library_asset_of(name_or_file, library=None):
+    """1.37 Inspect: the Asset Library entry (dict) whose file is `name_or_file`, or whose file name without extension is it (a
+    deployed model name dep<n>_<name> also matches its asset); None when the Library has none."""
+    data = library if library is not None else library_module().load_library()
+    key = str(name_or_file or "").replace("\\", "/")
+    if not key:
+        return None
+    stem = os.path.splitext(os.path.basename(key))[0].lower()
+    dep = re.sub(r"^dep\d+_", "", stem)
+    for a in data.get("assets", ()):
+        f = str(a.get("file", "")).replace("\\", "/")
+        s = os.path.splitext(os.path.basename(f))[0].lower()
+        if f and (f == key or s == stem or _legal(str(a.get("name", s))).lower() == dep or s == dep):
+            return a
+    return None
+
+
+def _lib_fields(a):
+    return {} if not a else dict(asset_name=a.get("name", ""), asset_file=str(a.get("file", "")).replace("\\", "/"),
+                                 lib_category=a.get("category") or "", lib_type=a.get("type") or "", tags=list(a.get("tags", ())),
+                                 tris=a.get("tris"))
+
+
+def inspect_info(root, lid=None, asset=None, authored=None, library=None):
+    """1.37 Inspect: everything the last build of `root` knows about building `lid`, or about the street asset or plant `asset`
+    = (layer, id, x, z) as pick_asset gives it. Building: id, district, category and type (the Library asset's own when it has
+    one, else the ID AOV values), family, height, footprint, centre, style, the asset and how it was chosen (explain_lot), its
+    Library entry, the edits of `authored` and the four AOV codes. Asset: layer, id, position, model (its file and Library entry),
+    swapped. None for an id or asset the build did not place."""
+    root = root.rstrip("/")
+    ix = LOTS.get(root)
+    a = authored or {}
+    if lid is not None:
+        if not ix or lid not in ix["row"]:
+            return None
+        r = ix["row"][lid]
+        codes = [int(v) for v in aov_codes(root, [lid], "")[:, 0]]
+        ex = explain_lot(root, lid) or {}
+        lib = library_asset_of(ex.get("asset"), library) if ex.get("asset") else None
+        w, d = (float(v) for v in ix["wd"][r])
+        edits = [k for k, on in (("locked", lid in a.get("locked", {})), ("pinned", bool(set(PIN_KEYS) & set(a.get("locked", {}).get(lid, {})))),
+                                 ("override", lid in a.get("overrides", {})), ("edited", lid in a.get("edit", {})),
+                                 ("own lookdev", "lot:" + lid in a.get("lookdev", {})), ("demolished", bool(ix["gone"][r]))) if on]
+        out = dict(kind="building", id=lid, district=ix["zone"][r] or "", family=ix["fam"][r], height=float(ix["h"][r]), width=w, depth=d,
+                   area=w * d, centre=(float(ix["c"][r][0]), float(ix["c"][r][1])), style=ix["style"][r] if "style" in ix else "",
+                   category=AOV_CATEGORIES[codes[2] - 1] if codes[2] else "", type=AOV_TYPES[codes[3] - 1] if codes[3] else "",
+                   asset=ex.get("asset", ""), source=ex.get("source", ""), palette=ex.get("palette", ""), reasons=ex.get("reasons", []),
+                   edits=edits, aov=dict(zip(AOV_VARS, codes)))
+        out.update(_lib_fields(lib))
+        if lib:
+            out["category"], out["type"] = lib.get("category") or out["category"], lib.get("type") or out["type"]
+        return out
+    if asset is None:
+        return None
+    layer, aid, x, z = asset[:4]
+    items = ((_LOT_CACHE.get("street") or {}).get(layer) or []) + list((_LOT_CACHE.get("veg_items") or {}).get(layer) or [])
+    it = next((i for i in items if i[0] == aid), None)
+    if it is None:
+        return None
+    sw = next((s for s in a.get("swapped", {}).get(layer, ()) if abs(s[0] - x) < REMOVE_TOL and abs(s[1] - z) < REMOVE_TOL), None)
+    model = sw[2] if sw else (it[1] if isinstance(it[1], str) else "")
+    mfile = model if sw else (_LOT_CACHE.get("model_files") or {}).get(model, "")
+    lib = library_asset_of(mfile or model, library) if (mfile or model) else None
+    out = dict(kind="asset", layer=layer, id=aid, position=(float(it[2][0]), float(it[2][1]), float(it[2][2])), model=model or "built-in",
+               model_file=str(mfile or "").replace("\\", "/"), swapped=bool(sw), category="Park" if layer.startswith("veg:") else "Street Dressing",
+               type=((_LOT_CACHE.get("veg_types") or {}).get(_legal(layer[4:]), "tree") if layer.startswith("veg:")
+                     else STREET_LAYER_TYPE.get(layer, "props")))
+    out.update(_lib_fields(lib))
+    if lib:
+        out["category"], out["type"] = lib.get("category") or out["category"], lib.get("type") or out["type"]
+    return out
+
+
+def inspect_text(info):
+    """1.37 Inspect: inspect_info as the lines the Interactive tab shows."""
+    if not info:
+        return "Nothing under the cursor."
+    if info["kind"] == "building":
+        L = ["Building %s" % info["id"],
+             "District %s   Category %s   Type %s   Family %s" % (info["district"] or "-", info["category"] or "-", info["type"] or "-", info["family"]),
+             "Height %.1f m   Footprint %.1f x %.1f m (%.0f m2)   Centre %.1f, %.1f" % (info["height"], info["width"], info["depth"], info["area"],
+                                                                                    info["centre"][0], info["centre"][1]),
+             "Style %s   Asset %s   Chosen by %s%s" % (info["style"] or "-", info["asset"] or "generated", info["source"] or "-",
+                                                         ("   Palette " + info["palette"]) if info["palette"] else "")]
+    else:
+        L = ["%s %s (%s)" % (info["type"].title(), info["id"], info["layer"]),
+             "Category %s   Type %s   Model %s%s" % (info["category"], info["type"], info["model"], "   (swapped)" if info["swapped"] else ""),
+             "Position %.1f, %.1f, %.1f" % info["position"]]
+    if info.get("asset_file"):
+        L.append("Library: %s   %s / %s   %s%s" % (info["asset_name"], info["lib_category"] or "-", info["lib_type"] or "-", info["asset_file"],
+                                                ("   tags " + ", ".join(info["tags"])) if info["tags"] else ""))
+    if info["kind"] == "building":
+        if info["edits"]:
+            L.append("Edits: " + ", ".join(info["edits"]))
+        L.append("AOV ids: " + "  ".join("%s %d" % kv for kv in info["aov"].items()))
+        L += ["Why: " + r for r in info["reasons"][:3]]
+    return "\n".join(L)
 
 
 def accepted_index(root="/World/City"):
@@ -6991,7 +7497,7 @@ def build(stage, feats, P):
         lod = UsdGeom.Xformable(cp).ComputeLocalToWorldTransform(Usd.TimeCode.Default()).ExtractTranslation()
 
     def near(layer, q):
-        r = LOD_DIST[layer] * P["lod_scale"]
+        r = LOD_DIST["vegetation" if layer.startswith("veg:") else layer] * P["lod_scale"]
         return lod is None or (q[0] - lod[0]) ** 2 + (q[1] - lod[1]) ** 2 + (q[2] - lod[2]) ** 2 < r * r
 
     def kits(src, words, maxh=99.0, maxw=99.0):
@@ -7004,6 +7510,7 @@ def build(stage, feats, P):
         choice[k_] = choice.get(k_) or [m["name"] for m in ms_ if k_ != "props" or m["h"] <= 3]
     specs = dict(PROXY)
     specs.update({m["name"]: m for m in list(P["props_lib"]) + list(P["roof_lib"]) + [m for ms_ in P["street_lib"].values() for m in ms_]})
+    _LOT_CACHE["model_files"] = {k_: s_["file"] for k_, s_ in specs.items() if isinstance(s_, dict) and s_.get("file")}  # 1.37 Inspect
     skey = ("street", tuple((g["id"], len(g["pts"]), g["pts"][0], g["pts"][-1], g["width"]) for g in lines),
             tuple(P[k] for k in ("sidewalk", "seed_dressing", "lay_roads", "view_paint", "lay_lights", "lay_furniture", "lay_trees",
                                  "lay_vehicles", "lay_people", "dens_vehicles", "dens_people", "dens_trees", "dens_furniture",
@@ -7024,6 +7531,9 @@ def build(stage, feats, P):
             street["promenade"] = _promenade([(f["id"], f["ring"]) for f in polys if f["kind"] == "water"], P, gy,
                                              _ground_roads(lines))
         _LOT_CACHE.update(skey=skey, street=street)
+    VG, planted = _vegetation(P, A, osite, park_lots, zone_of if zoning else None, flots, polys, lines, choice, gy, hfun, wl, skey)
+    if VG:  # 1.37 Vegetation: the Plantings' layers are street layers "veg:<name>" (Dress, Demolish, swaps, Inspect, ID AOVs)
+        street = dict(street, **VG)
     DW = A["dress"]  # 1.23 11 Dress: painted weights thin a layer per cell; a stable draw per item, nothing else moves
     if DW:
         def kept(layer, it):
@@ -7034,9 +7544,12 @@ def build(stage, feats, P):
     if RM:
         street = {k: ([it for it in v if not any(abs(it[2][0] - x) < REMOVE_TOL and abs(it[2][2] - z) < REMOVE_TOL for x, z in RM[k])]
                       if k in RM and k not in NOT_ASSETS else v) for k, v in street.items()}
+    SW = A["swapped"]  # 1.37 Deploy anything: items swapped one by one for a Library asset
+    if SW:
+        street = _apply_swaps(street, SW, specs)
     # street items sorted into tiles: cached too, so a look or massing edit on a huge city skips 100k+ lookups
     tkey = (skey, size, None if lod is None else tuple(lod), P["lod_scale"], cam_eye, cam_dir, repr(sorted(DW.items())),
-            repr(sorted(RM.items())))
+            repr(sorted(RM.items())), repr(sorted(SW.items())), _LOT_CACHE.get("vkey"))
 
     def in_face(layer, q):
         """Nothing stands in the Street camera's face; no tree in the first 30 m of its view down the curb."""
@@ -7108,7 +7621,8 @@ def build(stage, feats, P):
                   None if flots is None else (tuple(sorted(tiles)), tuple(lo), tuple(hi)),  # the fill makes and drops tiles
                   repr(A["site"].get("parks")),  # 1.22: lawns live under Terrain (lakes are in F already)
                   repr([A["site"].get(k) for k in ("cell", "cells", "areas", "cuts")]) if xids else None,  # 1.36: the added boundary's ground
-                  repr(sorted(DW.items())), repr(sorted(RM.items())))  # 1.23 Dress: painted weights thin the static dressing too; 1.36 removed assets
+                  repr(sorted(DW.items())), repr(sorted(RM.items())), repr(sorted(A["swapped"].items())),
+                  _LOT_CACHE.get("vkey"))  # 1.23 Dress: painted weights thin the static dressing too; 1.36 removed assets
     static_hit = not reuse and _TILE_CACHE.get("static_key") == static_key
     street_spans = {}  # 1.35: ground street id -> {stretch: span}; None -> {id: cut vertices}; made at the first street ribbon
     atmo_lots, atmo_roof = [], []  # 1.28: buildings and rooftop units the atmosphere sources come from
@@ -7681,6 +8195,8 @@ def build(stage, feats, P):
                 trees.append((tid, 0, q, r * 6.28, (hgt * .7, hgt, hgt * .7)))
 
         for pid, pr in t.get("parkparcels", ()):  # Park Trees: the whole parcel at the given density, lakes kept clear
+            if pid in planted:  # 1.37: its Planting dresses it
+                continue
             bx = (min(q[0] for q in pr), min(q[1] for q in pr), max(q[0] for q in pr), max(q[1] for q in pr))
             for k in range(min(40000, int((bx[2] - bx[0]) * (bx[3] - bx[1]) * dens))):
                 u, v, r = (_rand(zs, "tx%s%d" % (pid, k)), _rand(zs, "tz%s%d" % (pid, k)), _rand(zs, "ts%s%d" % (pid, k)))
@@ -7689,6 +8205,8 @@ def build(stage, feats, P):
                     plant("%s_t%d" % (pid, k), q, u, r)
         for l in t_parks if (t_parks := t.get("parks")) else ():
             pr = l.get("parcel")
+            if l["id"] in planted:  # 1.37: its Planting dresses it
+                continue
             if dens and pr and zoning and P["infill"] and P["lot_method"] == "parcels":
                 continue  # its whole parcel is planted above
             if pr:  # a whole parcel: trees over all of it, more on bigger parcels
@@ -7706,7 +8224,8 @@ def build(stage, feats, P):
                     continue
                 plant("%s_t%d" % (l["id"], k), q, u, r)
         for tid, q, u, r in t.get("otrees", ()):  # 1.22: park and lake band trees
-            plant(tid, q, u, r)
+            if not any(tid.startswith(a_ + "_") for a_ in planted):  # 1.37: a planted park has its Planting instead
+                plant(tid, q, u, r)
         if trees and ptree:
             _author_scatter(stage, tp + "/Dressing/Trees", trees, specs, bind, P["library_detail"])
         elif trees:
@@ -7729,6 +8248,8 @@ def build(stage, feats, P):
                 pi_ = _author_scatter(stage, tp + path, st[layer], specs, bind, P["library_detail"])
                 if layer == "paint":  # 1.36: drawn by the viewport only; Karma paints with the road material
                     UsdGeom.Imageable(stage.GetPrimAtPath(tp + path)).CreatePurposeAttr(UsdGeom.Tokens.proxy)
+        for layer in sorted(k_ for k_ in st if k_.startswith("veg:") and st[k_]):  # 1.37 Vegetation: one instancer per layer
+            _author_scatter(stage, "%s/Dressing/Vegetation/Veg_%s" % (tp, _legal(layer[4:])), st[layer], specs, bind, P["library_detail"])
         subs_ = []
         for l in t.get("substations", ()):  # transformers inside a chain-link fence
             (t0_, t1_), (cx_, cz_), w_, d_ = l["t"], l["c"], l["w"] * .9, l["d"] * .9
@@ -9423,7 +9944,7 @@ def _atmo_range_cb(event, frame):
     import hou
     if event != hou.playbarEvent.GlobalFrameRangeChanged:
         return
-    t = hou.nodeType(hou.lopNodeTypeCategory(), "metropolaris::city::1.36")
+    t = hou.nodeType(hou.lopNodeTypeCategory(), "metropolaris::city::1.37")
     for n in t.instances() if t else ():
         if n.evalParm("atmo_on") and not n.evalParm("atmo_shot_range"):
             atmo_sync_shot(n)
@@ -9918,6 +10439,7 @@ def cook(lop):
     P["roof_lib"] = load_library(P["library_csv"], "", P["prop_max_tris"], "Rooftop") if csv_on else []
     P["deploy_assets"] = json.loads(P["deploy_assets"] or "[]")
     P["street_tex"] = street_tex_dir(hda.type().definition().libraryFilePath())  # 1.35: the road material's baked textures
+    P["plantings"] = plantings_of(hda)  # 1.37 Vegetation
     missing = []
     if P["deploy"] != "off":  # 1.27: only the Deploy snapshot places buildings and street dressing; library.json is not read
         P["library"], P["models"] = [], []

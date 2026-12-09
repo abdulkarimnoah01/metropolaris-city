@@ -43,19 +43,20 @@ except ImportError:
 STATE_NAME = "metropolaris_city"  # replaced by the HDA's DefaultState (one name per version) in createViewerStateTemplate
 STRICT = False  # the tests set it: errors are raised instead of shown in the viewer
 MODES = ("inspect", "zone", "height", "demolish", "lock", "road", "density", "district", "regen", "stamp", "style",
-         "override", "sculpt", "edit", "emitter", "rail")  # append only; 1.37 rail: the Railway tool
+         "override", "sculpt", "edit", "emitter", "rail", "veg")  # append only; 1.37 rail: the Railway tool; veg: Vegetation
 RETIRED = ("style", "sculpt")  # 1.26: off the tool menu and keys; kept in MODES so the code paths and old data stay valid
 LIVE = tuple(md for md in MODES if md not in RETIRED)  # the tools of the menu, the keys and the HUD
 LABELS = {"inspect": "Inspect", "zone": "Zone Paint", "height": "Height Paint", "demolish": "Demolish", "lock": "Lock",
           "road": "Road Draw", "density": "Density Paint", "district": "District Paint", "regen": "Regional Regenerate",
           "stamp": "Building Stamp", "style": "Architecture Paint", "override": "Override", "sculpt": "Terrain Sculpt",
-          "edit": "Edit Building", "emitter": "Emitter", "rail": "Railway"}
+          "edit": "Edit Building", "emitter": "Emitter", "rail": "Railway", "veg": "Vegetation"}
 # 1.35: the tools in the order of the HUD's rail, and the keys that follow it along the keyboard: Q W E R T Y U I O P A S D
-RAIL = ("inspect", "zone", "district", "density", "road", "height", "edit", "override", "stamp", "lock", "demolish", "regen", "emitter", "rail")
+RAIL = ("inspect", "zone", "district", "density", "road", "height", "edit", "override", "stamp", "lock", "demolish", "regen", "emitter", "rail",
+        "veg")
 RAIL_LABELS = {"inspect": "Inspect", "zone": "Zoning", "district": "Districts", "density": "Density", "road": "Road", "height": "Height",
                 "edit": "Building", "override": "Override", "stamp": "Stamp", "lock": "Lock", "demolish": "Demolish",
-                "regen": "Regenerate", "emitter": "Emitter", "rail": "Railway"}
-KEYS = dict(zip(RAIL, "qwertyuiopasdf"))  # retired tools (style, sculpt) have no key
+                "regen": "Regenerate", "emitter": "Emitter", "rail": "Railway", "veg": "Vegetation"}
+KEYS = dict(zip(RAIL, "qwertyuiopasdfg"))  # retired tools (style, sculpt) have no key
 EDIT_KEYS = ("zones", "districts", "density", "height", "styles", "reseed", "ground", "stamps", "overrides", "demolished", "locked",
              "roads", "roads_removed", "edit", "removed")  # the authored lists the HUD's edit counter adds up
 HOVER_MODES = ("inspect", "edit", "override", "lock", "demolish")  # the tools whose card shows the building under the mouse
@@ -94,7 +95,10 @@ HINTS = {"inspect": [("Building details in the HUD", "hover"), ("Select the buil
          "rail": [("Add a point; Freehand: drag a stroke; Bezier: drag to pull a handle", "LMB"),
                   ("Finish the line (Points, Bezier)", "Enter"), ("Remove the last point", "Backspace"),
                   ("Snap the angle to 15 degrees", "Shift"), ("Delete the railway under the mouse", "Ctrl LMB"),
-                  ("Bed width, line mode, Grid Snap", "Interactive tab")]}
+                  ("Bed width, line mode, Grid Snap", "Interactive tab")],
+         "veg": [("Give a green area the Planting (drag: every area touched)", "LMB click or drag"),
+                 ("Draw a new green area on empty ground", "LMB drag"), ("Take the area's own Planting off", "Ctrl LMB"),
+                 ("Choose the Planting", "1 - 9")]}
 EMITTER_PICK = 8.0  # 1.28 Emitter: a click this close (m) to an emitter selects it
 EMITTER_COLORS = {"smoke": (.55, .5, .45, 1.0), "steam": (.9, .95, 1.0, 1.0), "fog": (.4, .8, 1.0, 1.0)}
 RING = 48
@@ -723,6 +727,19 @@ class CityState(object):
         return "%s  %s %s  %.0f m  %s%s%s" % (i, ix["zone"][row] or "-", ix["fam"][row], ix["h"][row], tile,
                                             "  " + style if style else "", state)
 
+    def _describe_asset(self, asset):
+        """1.37: the HUD line of a street asset or plant (layer, id, x, z, t)."""
+        try:
+            info = self._m().inspect_info(self.node.evalParm("city_root"), asset=asset, authored=self._authored())
+        except Exception:
+            if STRICT:
+                raise
+            info = None
+        if not info:
+            return "%s %s" % (asset[0], asset[1])
+        return "%s  %s %s  %s%s" % (info["id"], info["category"], info["type"], os.path.basename(info["model_file"]) or info["model"],
+                                    "  (swapped)" if info["swapped"] else "")
+
     def _hud(self):
         mode = self._mode()
         if self.hud is not None and not self.hud.alive():  # its viewer pane was closed: back to the native HUD
@@ -738,7 +755,8 @@ class CityState(object):
                     if STRICT:
                         raise
         a = self._authored()
-        vals = {"mode": LABELS[mode], "mode_g": RAIL.index(mode) if mode in RAIL else 0, "v_hover": self._describe(self.hover),
+        vals = {"mode": LABELS[mode], "mode_g": RAIL.index(mode) if mode in RAIL else 0,
+                "v_hover": self._describe(self.hover) if self.asset is None or self.hover is not None else self._describe_asset(self.asset),
                 "v_data": self._m().authored_summary(a)}
         if mode in ("zone", "district"):
             zp = "ia_zone" if mode == "zone" else "dp_zone"  # District Paint keeps its zone on the Districts tab
@@ -831,6 +849,21 @@ class CityState(object):
 
     def _drop_row(self, obj, pos, ix):
         """Row of the building under `pos` (local, top left origin) of the viewport widget `obj`, or None."""
+        ray = self._drop_ray(obj, pos)
+        row = None if ray is None else pick_lot(ix, *ray)
+        return None if row is None or ix["gone"][row] else row
+
+    def _drop_target(self, obj, pos, ix):
+        """1.37: what a drop at `pos` lands on: (row, None) for a building, (None, asset) for a street asset or plant standing in
+        front of it (pick_asset), (None, None) for nothing."""
+        ray = self._drop_ray(obj, pos)
+        if ray is None:
+            return None, None
+        row, asset = self._demolish_pick(ix, *ray)
+        return (None if row is None or ix["gone"][row] else row), asset
+
+    def _drop_ray(self, obj, pos):
+        """The view ray (origin, direction) under `pos` of the viewport widget `obj`, or None outside this viewer's viewports."""
         k = obj.devicePixelRatioF()
         x, y = pos.x() * k, (obj.height() - pos.y()) * k  # Houdini's viewport origin is the bottom left
         vps = [(vp, tuple(vp.size())) for vp in self.scene_viewer.viewports() if tuple(vp.size())[2:] != (101, 101)]  # 101 x 101: hidden
@@ -839,9 +872,7 @@ class CityState(object):
             return None
         for vp, (vx, vy, w, h) in vps:
             if vx <= x < vx + w and vy <= y < vy + h:
-                o, d = view_ray(vp, x - vx, y - vy, vp.defaultCamera().pivot())
-                row = pick_lot(ix, o, d)
-                return None if row is None or ix["gone"][row] else row
+                return view_ray(vp, x - vx, y - vy, vp.defaultCamera().pivot())
         return None
 
     def on_drag(self, obj, event, drop):
@@ -852,7 +883,21 @@ class CityState(object):
         ix = self._index()
         if ix is None:
             return False
-        row = self._drop_row(obj, event.position().toPoint() if hasattr(event, "position") else event.pos(), ix)
+        row, asset = self._drop_target(obj, event.position().toPoint() if hasattr(event, "position") else event.pos(), ix)
+        if asset is not None:  # 1.37 Deploy anything: a street asset or plant takes the dragged asset
+            self.drag_end()
+            if not drop:
+                self.snapmark.setParams({"color1": hou.Vector4(GREEN), "radius": 9.0})
+                self.snapmark.setGeometry(points_geo([(asset[2], 1.5, asset[3])]))
+                self.snapmark.show(True)
+                obj.update()
+                self._redraw()
+                event.acceptProposedAction()
+                return True
+            self.snapmark.show(False)
+            event.acceptProposedAction()
+            self.swap_asset(asset, bytes(event.mimeData().data(ASSET_MIME)).decode("utf-8").split("\n")[0].strip())
+            return True
         if row is None:
             self.drag_end()
             if not drop:
@@ -871,6 +916,28 @@ class CityState(object):
         event.acceptProposedAction()
         self.place_asset(ix["ids"][row], bytes(event.mimeData().data(ASSET_MIME)).decode("utf-8").split("\n")[0].strip())
         return True
+
+    def swap_asset(self, asset, file):
+        """1.37 Deploy anything: the street asset or plant `asset` (layer, id, x, z, t) takes the Library asset `file` (dropping the
+        asset it already has gives it back the city's own; one undo step)."""
+        m = self._m()
+        layer, aid, x, z = asset[:4]
+        try:
+            a = m.authored_load(self.node.evalParm("authored"))
+            same = any(abs(p[0] - x) < m.REMOVE_TOL and abs(p[1] - z) < m.REMOVE_TOL and p[2] == file.replace("\\", "/")
+                       for p in a.get("swapped", {}).get(layer, ()))
+            if not same:
+                m.asset_size(file)
+            m.authored_swap_assets(a, [(layer, x, z)], None if same else file)
+            with hou.undos.group("Metropolaris Swap Asset"):
+                self.node.parm("authored").set(m.authored_dump(a))
+            msg = ("Metropolaris Swap Asset: %s %s %s (Ctrl+Z undoes it)." % (layer, aid, "is back to the city's own" if same else
+                                                                               "now uses " + os.path.basename(file)))
+        except ValueError as exc:
+            msg = "Metropolaris Swap Asset: %s." % exc
+        self._overlays()
+        self.scene_viewer.setPromptMessage(msg)
+        return msg
 
     def place_asset(self, id, file):
         """Replace building `id` with the Library asset `file` (it keeps its proportions, shrunk to fit; one undo step)."""
@@ -961,9 +1028,9 @@ class CityState(object):
             self.hbox.show(False)
             return self._emitter_mouse(reason, dev, o, d, p, ix)
         pix = self._edited(ix) if mode == "edit" else ix  # 1.26: edited buildings are picked where they stand
-        self.hover, self.asset = self._demolish_pick(pix, o, d) if mode == "demolish" else (pick_lot(pix, o, d), None)
+        self.hover, self.asset = self._demolish_pick(pix, o, d) if mode in ("demolish", "inspect") else (pick_lot(pix, o, d), None)
         ctrl, shift = dev.isCtrlKey(), dev.isShiftKey()
-        if mode == "demolish":
+        if mode in ("demolish", "inspect"):
             self._asset_mark(self.asset)
         if mode in BRUSH:
             self.hbox.show(False)
@@ -1013,6 +1080,16 @@ class CityState(object):
 
     def _stroke_step(self, mode, p, ix, ctrl, shift):
         m = self._m()
+        if mode == "inspect":  # 1.37: the full card of the building or street asset clicked
+            info = None
+            try:
+                root = self.node.evalParm("city_root")
+                info = m.inspect_info(root, lid=None if self.hover is None or ix is None else ix["ids"][self.hover],
+                                      asset=self.asset if self.hover is None else None, authored=self._authored())
+            except Exception:
+                if STRICT:
+                    raise
+            self.node.parm("ia_inspect").set(m.inspect_text(info))
         if mode in ("inspect", "edit"):
             self.sel = self.hover
             self._box(self.sbox, self.sel, ix=self._edited(ix) if mode == "edit" else None)
@@ -1034,6 +1111,22 @@ class CityState(object):
                 self.assets.append((layer, x, z))
             self.snapmark.setParams({"color1": hou.Vector4(RED if self.on else GREY), "radius": 9.0})
             self.snapmark.setGeometry(points_geo([(a_[1], 1.5, a_[2]) for a_ in self.assets]))
+            self.snapmark.show(True)
+            return
+        if mode == "veg":  # 1.37 Vegetation: the green areas a stroke touches, or a new one drawn on empty ground
+            if p is None:
+                return
+            area = m.green_area_at(p[0], p[2])
+            if self.on is None:
+                self.on = ("draw", ctrl) if area is None and not ctrl else ("area", ctrl)
+                self.vpts = []
+            if self.on[0] == "area" and area is not None and area not in self.ids:
+                self.ids.append(area)
+            if self.on[0] == "draw" and (not self.vpts or np.hypot(*(p - self.vpts[-1])[[0, 2]]) > 2.0):
+                self.vpts.append(p)
+            mk = [(q[0], q[1] + .5, q[2]) for q in self.vpts] or [(p[0], p[1] + .5, p[2])]
+            self.snapmark.setParams({"color1": hou.Vector4(GREY if ctrl else GREEN), "radius": 6.0})
+            self.snapmark.setGeometry(points_geo(mk))
             self.snapmark.show(True)
             return
         if mode in ("demolish", "lock"):
@@ -1118,6 +1211,21 @@ class CityState(object):
             self.assets = []
             self.snapmark.show(False)
         msg = None
+        if mode == "veg" and self.on is not None:  # 1.37 Vegetation
+            name = self.node.parm("ia_veg_planting").evalAsString()
+            try:
+                if self.on[0] == "area" and self.ids:
+                    m.authored_planting(a, self.ids, None if self.on[1] else name)
+                    msg = "Metropolaris Vegetation: %s %s." % (" ".join(self.ids), "back to Default Planting" if self.on[1] else "planted with " + (name or "nothing"))
+                elif self.on[0] == "draw" and len(self.vpts) >= 3:
+                    pid = m.authored_park_add(a, [(float(q[0]), float(q[2])) for q in self.vpts], "sidewalk", smooth=True)
+                    if name:
+                        m.authored_planting(a, [pid], name)
+                    msg = "Metropolaris Vegetation: new green area %s%s." % (pid, " planted with " + name if name else "")
+            except ValueError as exc:
+                msg = "Metropolaris Vegetation: %s." % exc
+            self.vpts = []
+            self.snapmark.show(False)
         if mode == "district" and self.ids and self.on in ("set", "clear"):
             m.authored_paint_buildings(a, ix, [ix["row"][k] for k in self.ids],
                                        self.node.parm("dp_zone").evalAsString() if self.on == "set" else None)
@@ -1674,6 +1782,8 @@ class CityState(object):
             n.parm("ia_style").set(int(key) - 1)
         elif mode == "sculpt" and len(key) == 1 and key.isdigit() and 1 <= int(key) <= len(n.parm("ia_sculpt_op").menuItems()):
             n.parm("ia_sculpt_op").set(int(key) - 1)
+        elif mode == "veg" and len(key) == 1 and key.isdigit() and 1 <= int(key) <= len(n.parm("ia_veg_planting").menuItems()):
+            n.parm("ia_veg_planting").set(n.parm("ia_veg_planting").menuItems()[int(key) - 1])
         elif mode in BRUSH and key in ("[", "]"):
             self._set("ia_radius", n.evalParm("ia_radius") * (1.1 if key == "]" else 1 / 1.1), 1.0, 2000.0)
         elif mode in ("height", "density") and key in ("-", "_", "=", "+"):

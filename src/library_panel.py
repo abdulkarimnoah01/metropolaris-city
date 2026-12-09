@@ -591,7 +591,7 @@ class LibraryPanel(QtWidgets.QWidget):
 
     def start_drag(self, supported=None):
         """Deploy Asset (1.32): drag the selected assets out of the panel; dropped on a building in the viewport, the first
-        one replaces it. The viewport must be in the Metropolaris tool, so this enters it (the tool stays as it is)."""
+        one replaces it (1.37: dropped on a street asset or a plant, it swaps that item). The viewport must be in the Metropolaris tool, so this enters it (the tool stays as it is)."""
         if self.node is None:
             return self.say('Pick a city node first (select it in the network).')
         try:
@@ -599,7 +599,7 @@ class LibraryPanel(QtWidgets.QWidget):
         except Exception:  # the node was deleted
             return self.say('Pick a city node first (select it in the network).')
         if not files:
-            return self.say('Select a district building asset to drag (Street Dressing, parks and Other are not placed on buildings).')
+            return self.say('Select an asset whose file exists to drag.')
         self.node.hdaModule().interactive_tool(self.node)
         mime = QtCore.QMimeData()
         mime.setData(ASSET_MIME, QtCore.QByteArray('\n'.join(files).encode('utf-8')))
@@ -607,7 +607,7 @@ class LibraryPanel(QtWidgets.QWidget):
         drag = QtGui.QDrag(self)
         drag.setMimeData(mime)
         drag.setPixmap(items[0].icon().pixmap(48, 48))
-        self.say('Drop on a building in the viewport.')
+        self.say('Drop on a building, a street asset or a plant in the viewport.')
         (getattr(drag, 'exec', None) or drag.exec_)(QtCore.Qt.CopyAction)  # PySide2 has exec_ only
 
 

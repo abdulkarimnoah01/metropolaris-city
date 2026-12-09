@@ -1,4 +1,4 @@
-"""Build otls/metropolaris_city_1.36.hda from src/, plus the demo HIP and published USD. Run with hython.
+"""Build otls/metropolaris_city_1.37.hda from src/, plus the demo HIP and published USD. Run with hython.
 
     hython tools/build_metropolaris.py
 """
@@ -17,8 +17,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))).replace("\\",
 # otls/ beside the HIP: Houdini scans $HIP/otls on load, so the project folder can move
 # METROPOLARIS_OTLS_DIR builds into another folder (e.g. otls/h20.5 with an older Houdini) and skips the demo files
 OTLS = os.environ.get("METROPOLARIS_OTLS_DIR", "").replace("\\", "/") or ROOT + "/otls"
-HDA = OTLS + "/metropolaris_city_1.36.hda"
-ATMO_LAYER = "metropolaris::atmolayer::1.36"  # stored in HDA beside the city
+HDA = OTLS + "/metropolaris_city_1.37.hda"
+ATMO_LAYER = "metropolaris::atmolayer::1.37"  # stored in HDA beside the city
 HIP = ROOT + "/metropolaris_demo_v003.hip"
 PY = hou.scriptLanguage.Python
 
@@ -71,6 +71,50 @@ def hide_unless(t, *modes):
     return t
 
 
+VL = m.VEG_LAYER  # 1.37 Vegetation: a Planting layer's defaults
+VEG_MENU = dict(item_generator_script="hou.phm().veg_menu(kwargs['node'])", item_generator_script_language=PY,
+                menu_type=hou.menuType.Normal)
+
+
+def _vegetation():
+    """1.37 Vegetation tab: the lawn texture, Default Planting and the Plantings (each a stack of scatter layers)."""
+    layer = (hou.ToggleParmTemplate("vl_on#_#", "On", default_value=bool(VL["on"]), help="Off: the layer places nothing."),
+             txt("vl_name#_#", "Layer", VL["name"], "The layer's name (its instancer: Dressing/Vegetation/Veg_<name>)."),
+             menu("vl_type#_#", "Type", m.VEG_TYPES, tuple(x.title() for x in m.VEG_TYPES),
+                  "The Library type of its plants (Park category: tree, shrub, flower, grass, rock, hedge). With Deploy on, the "
+                  "Library's Park assets of this type; else the built-in plant.", d=m.VEG_TYPES.index(VL["type"])),
+             flt("vl_density#_#", "Density", VL["density"], 0, 100, "Plants per 100 m2 before spacing, edge and clumping thin "
+                 "them. A higher density only adds plants: the ones there stay."),
+             flt("vl_spacing#_#", "Spacing", VL["spacing"], 0, 30, "Metres. No two plants of this layer closer."),
+             flt("vl_clearance#_#", "Clearance", VL["clearance"], 0, 20, "Metres. The layers below keep this far from this "
+                 "layer's plants (the canopy over the understory)."),
+             flt("vl_edge#_#", "Edge", VL["edge"], 0, 20, "Metres. No plant nearer the area's border; fewer up to twice that."),
+             flt("vl_clump#_#", "Clumping", VL["clump"], 0, 1, "0: even cover. 1: plants in groups with glades between."),
+             flt("vl_clump_size#_#", "Clump Size", VL["clump_size"], 1, 200, "Metres. The size of the groups and glades."),
+             flt("vl_smin#_#", "Scale Min", VL["smin"], .05, 5, "The smallest plant (1 = the asset's own size)."),
+             flt("vl_smax#_#", "Scale Max", VL["smax"], .05, 5, "The largest plant."),
+             flt("vl_turn#_#", "Random Turn", VL["turn"], 0, 1, "0: every plant faces the same way. 1: any turn."),
+             num("vl_seed#_#", "Seed", VL["seed"], 0, 9999, "Another seed: another layout of this layer."))
+    dflt = txt("veg_default", "Default Planting", "", "The Planting every green area without its own gets (park lots, park "
+               "parcels, Blueprint parks, drawn green areas). None keeps the old park trees.", **VEG_MENU)
+    tool = txt("ia_veg_planting", "Planting", "", "The Planting the Vegetation tool (G) gives the areas you click. None: a drawn "
+               "area stays a plain lawn.", **VEG_MENU)
+    return (hou.ToggleParmTemplate("grass_tex", "Grass Texture", default_value=True,
+                                   help="Green areas get the textured lawn (baked grass, dry patches) in Karma; off: flat green. "
+                                        "Changing it never rebuilds the tiles."),
+            off_unless(flt("grass_tile", "Grass Tile", 4.0, .5, 20, "Metres. One repeat of the grass texture."), "{ grass_tex == 0 }"),
+            dflt,
+            menu("veg_preset", "Preset", tuple(m.VEG_PRESETS), tuple(m.VEG_PRESETS),
+                 "The built-in Planting Add Planting copies: City Park, Formal Garden, Meadow, Woodland."),
+            hou.ButtonParmTemplate("veg_add", "Add Planting", script_callback="hou.phm().planting_add_button(kwargs['node'])",
+                                   script_callback_language=PY, help="Append the preset as a new Planting (editable below). The "
+                                   "first one also becomes Default Planting. Undoable."),
+            hou.FolderParmTemplate("plantings", "Plantings", folder_type=hou.folderType.MultiparmBlock, parm_templates=(
+                txt("pl_name#", "Name", "Planting", "The Planting's name: Default Planting and the Vegetation tool pick it by name."),
+                hou.FolderParmTemplate("vl_count#", "Layers", folder_type=hou.folderType.MultiparmBlock, parm_templates=layer))),
+            tool)
+
+
 def hide_label(t):  # a label parm with an empty label shows its name: hide the label column
     t.hideLabel(True)
     return t
@@ -93,7 +137,7 @@ _ia_info.setDefaultExpression(("hou.pwd().hdaModule().authored_info(hou.pwd())",
 _ia_info.setDefaultExpressionLanguage((PY,))
 _ia_info.setConditional(hou.parmCondType.DisableWhen, "{ tile_size >= 0 }")  # always: read only
 m_IA_MODES = ("inspect", "zone", "height", "demolish", "lock", "road", "density", "district", "regen", "stamp",
-              "override", "edit", "emitter", "rail")  # src/city_state.py MODES without RETIRED (1.26: style, sculpt)
+              "override", "edit", "emitter", "rail", "veg")  # src/city_state.py MODES without RETIRED (1.26: style, sculpt)
 ED_APPLY = "hou.phm().edit_apply(kwargs['node'])"  # 1.26 Edit Building: a field changed
 _rules_loaded = txt("rules_loaded", "Loaded", "", "Read only. The preset or rules file applied last, and its version.")
 _rules_loaded.setConditional(hou.parmCondType.DisableWhen, "{ tile_size >= 0 }")  # always: read only
@@ -689,6 +733,7 @@ ptg = hou.ParmTemplateGroup((
            num("seed_massing", "Massing Seed", 1, 0, 9999, "Varies building heights only."),
            txt("suppress_ids", "Suppress IDs", "", "Space separated stable IDs (features or buildings) to leave out."), name="f_architecture"),
     folder("Variation", *_variation()),  # 1.33
+    folder("Vegetation", *_vegetation()[:-1]),  # 1.37
     folder("Lookdev",  # 1.26: the light and lit windows, from Architecture and Dressing
            hou.ToggleParmTemplate("look_on", "Lookdev", default_value=True,
                                   help="Master switch (1.33). Off: the city authors no sun, sky or glowing signs and windows, so "
@@ -784,7 +829,7 @@ ptg = hou.ParmTemplateGroup((
            hide_label(hou.LabelParmTemplate("ia_label", "", column_labels=("Press Enter in the viewport; the HUD lists the keys.",))),
            menu("ia_mode", "Tool", m_IA_MODES, ("Inspect", "Zone Paint", "Height Paint", "Demolish", "Lock", "Road Draw",
                                                 "Density Paint", "District Paint", "Regional Regenerate", "Building Stamp",
-                                                "Override", "Edit Building", "Emitter", "Railway"),
+                                                "Override", "Edit Building", "Emitter", "Railway", "Vegetation"),
                 "The tool of the viewport Interactive Mode (the HUD lists the keys, Q W E R T Y U I O P A S D F in its order, while it is active)."),
            hide_unless(flt("ia_radius", "Brush Radius", 40, 1, 500, "Radius in metres of the Zone, Height, Density and Regenerate "
                            "brushes (Shift + mousewheel)."),
@@ -834,6 +879,11 @@ ptg = hou.ParmTemplateGroup((
                      "{ ia_mode != road } { ia_road_type != shore }"),
            hide_when(flt("ia_shore_beach", "Beach", 30, 0, 200, "Metres of sand on the land side of a shore."),
                      "{ ia_mode != road } { ia_road_type != shore }"),
+           hide_unless(group("g_veg", "Vegetation", _vegetation()[-1]), "veg"),  # 1.37
+           hide_unless(group("g_inspect", "Inspect",  # 1.37: the full card of the building or asset clicked last
+                             txt("ia_inspect", "Details", "", "Read only. Everything the city knows about the building, street asset "
+                                 "or plant you clicked with Inspect: district, Library category and type, the asset and its Library "
+                                 "entry, how it was chosen, edits and ID AOV codes.", tags={"editor": "1", "editorlines": "8-14"})), "inspect"),
            hide_unless(group("g_stamp", "Building Stamp",
                              menu("ia_stamp_src", "Stamp Source", ("procedural", "model"), ("Procedural Building", "USD Model"),
                                   "Building Stamp: a procedural building of the type below, or a USD model (a Building HDA "
@@ -1073,7 +1123,7 @@ out = sub.node("output0") or sub.createNode("output", "output0")
 out.setInput(0, over)
 sub.layoutChildren()
 
-node = sub.createDigitalAsset(name="metropolaris::city::1.36", hda_file_name=HDA, description="Metropolaris",
+node = sub.createDigitalAsset(name="metropolaris::city::1.37", hda_file_name=HDA, description="Metropolaris",
                               min_num_inputs=0, max_num_inputs=1, ignore_external_references=True, create_backup=False)
 d = node.type().definition()
 d.setParmTemplateGroup(ptg)

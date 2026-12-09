@@ -12,7 +12,8 @@ DISTRICTS = ('skyscraper', 'commercial', 'residential', 'suburban', 'industrial'
 STREET, OTHER = 'Street Dressing', 'Other'
 CATEGORIES = tuple(d.title() for d in DISTRICTS) + (STREET, OTHER)
 TYPES = {'skyscraper': ('tower',), 'commercial': ('office', 'block'), 'residential': ('office', 'block'),
-         'suburban': ('house',), 'industrial': ('factory',), 'farm': ('barn',), 'park': ('tree',)}
+         'suburban': ('house',), 'industrial': ('factory',), 'farm': ('barn',),
+         'park': ('tree', 'shrub', 'flower', 'grass', 'rock', 'hedge')}  # 1.37: the Vegetation layer types
 STREET_KINDS = ('tree', 'car', 'person', 'bench', 'bin', 'hydrant', 'light', 'props')
 FAMILY_OF_TYPE = {'office': 'setback'}  # the generator's family of a type; other types are the family name
 DEFAULT_CATEGORIES = CATEGORIES
@@ -112,13 +113,13 @@ def allowed_types(category, data=None):
 def asset_placement(asset):
     """Where Deploy places an asset: (district, type), ('street', kind) or (None, None) for Other and older categories.
     The type is the asset's 'type'; without one, the first older tag the category allows (setback reads as office).
-    Park assets are always park trees. The type is None while none is set."""
+    A Park asset without a type is a park tree (1.37: its type picks the Vegetation layer). The type is None while none is set."""
     category = category_name(asset.get('category'))
     if category in (None, OTHER):
         return None, None
     where = 'street' if category == STREET else category.lower()
     if where == 'park':
-        return 'park', 'tree'
+        return 'park', asset.get('type') if asset.get('type') in TYPES['park'] else 'tree'
     allowed = allowed_types(category)
     typ = asset.get('type')
     if typ not in allowed:

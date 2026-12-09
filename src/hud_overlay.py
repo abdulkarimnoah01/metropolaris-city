@@ -7,7 +7,7 @@
 # through to the viewport. CityState owns one while the state runs (and falls back to the native HUD without Qt or a drawable).
 ICONS = {"inspect": "\u25ce", "zone": "\u25a6", "district": "\u25a3", "density": "\u2237", "road": "\u2550", "height": "\u25b2",
          "edit": "\u2302", "override": "\u270e", "stamp": "\u25a9", "lock": "\u26bf", "demolish": "\u2716", "regen": "\u21bb",
-         "emitter": "\u2601", "rail": "\u2261"}
+         "emitter": "\u2601", "rail": "\u2261", "veg": "\u2618"}
 ACCENT = "#ff8a1f"
 HUD_CSS = """
 QFrame#hud { background-color: rgba(20, 22, 27, 215); border: 1px solid rgba(255, 255, 255, 40); border-radius: 6px; }

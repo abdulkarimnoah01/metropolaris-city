@@ -321,6 +321,28 @@ Demo `demos/metropolaris_markings.hip`.
   the release). *Sidewalks & Markings* switches the paint, **Paint Wear** (`road_wear`, look only: no recook of the tiles) fades and
   cracks it. Streets read at the same quality in a close render and in the viewport (Houdini GL / Storm).
 
+## Inspect, Deploy anything, Vegetation and the OSM Terminal (1.37)
+
+- **Inspect tells everything.** Inspect (Interactive tab, key Q) shows, for the building under the cursor, its id, district, Asset Library category and
+  type, family, height, footprint, style, the asset it got and why, its edits and its AOV ids; for a street asset or a plant its layer, category, type,
+  model (and Library entry) and whether it was swapped. The card is in the Inspect field and on the HUD.
+- **Deploy anything.** Drag an Asset Library asset onto any street asset or plant to swap that one item (a lamp, a tree, a bench, a shrub); drop the
+  same asset again to give it back. Swaps are stored by position (`authored["swapped"]`), like Demolish. Deploy Match places Library street assets by
+  kind and **Park** assets by their type: tree, shrub, flower, grass, rock or hedge.
+- **Vegetation tab.** Named **Plantings**, each a stack of scatter layers: type, density per 100 m2, spacing, clearance from earlier layers, edge distance,
+  clump noise, scale and turn ranges, seed. Presets City Park, Formal Garden, Meadow and Woodland; *Default Planting* dresses every park of the city. A
+  higher density only adds plants and a layer never moves the plants before it. Library Park assets of the layer's type are used, else built-in proxies.
+  Plants are street layers `veg:<name>` under `Dressing/Vegetation/Veg_<name>`, so Demolish, swaps, Inspect and the AOV ids reach them.
+- **Vegetation tool** (Interactive tab, key G). Click or drag over parks to give them the chosen Planting (keys 1 to 9 pick it), or drag on empty ground
+  to draw a new green area and plant it.
+- **Realistic lawn.** Green areas get a textured grass material by default (*Grass Texture*, *Grass Tile*; look only), baked into `textures/grass/` by
+  `tools/build_street_textures.py`.
+- **OSM Terminal.** *Get Map From OpenStreetMap* opens a window: search a place, then select with Box, Polygon, Lasso, Brush, Paint +, Erase -, Districts
+  (click the city's admin areas after *Load Districts*), Admin Areas or Real City (the city inside its real border). Shift adds, Ctrl erases. Selection
+  Info shows area, perimeter, tiles and an estimated size; choose the layers (Roads, Buildings, Landuse, Water), Raw or Clean, an output folder and the
+  format, and *Download Area* fetches only what lies inside the selection (streets are cut at its edge). Saved Areas and Recent places live in
+  `$HIP/maps/areas.json`. The single-file and tiled maps, the Detail Area and Convert To Blueprint work as before.
+
 ## Shores, bridges, interchanges and Demolish (1.36)
 - **See the street paint in the viewport.** Houdini's GL / Storm viewport does not draw the MaterialX road material, so the lane
   lines, stop lines and crossings also exist as thin proxy-purpose stripes on ground streets (`view_paint`; Karma draws the material,

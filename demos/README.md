@@ -15,6 +15,7 @@ Scenes write their caches to `demos/cache/`, which git ignores.
 | `metropolaris_rails.hip` | 1.36: Railway roads (ballast bed, rails, sleepers): a double-track main line and a branch |
 | `metropolaris_publish.hip` | 1.36: a city with Building Bank buildings, published (relative paths, proxies and full models) and rendered with ID AOVs and Cryptomatte |
 | `metropolaris_aov.hip` | 1.36: lighting AOVs, ID AOVs and Cryptomatte at dusk, with Karma Render Settings and a USD Render ROP so the Karma viewport lists every plane |
+| `metropolaris_vegetation.hip` | 1.37: three Plantings (City Park by default, Woodland, Formal Garden) on a street grid, two drawn green areas, the textured lawn; open the Interactive tab and press G for the Vegetation tool |
 | `metropolaris_build.hip` | the Blueprint's Build stage: palettes, populate, art direction, dressing |
 | `metropolaris_waterfront.hip` | a waterfront block with a pinned shop at dusk, ready to publish, widen the avenue and republish |
 | `metropolaris_atmosphere.hip` | industrial smog at dusk, an animated shot |

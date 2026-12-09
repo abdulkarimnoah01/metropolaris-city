@@ -34,13 +34,22 @@ The Battery to 120th Street, from OpenStreetMap, built with the city HDA and nat
 
 ## What is inside
 
-- **Metropolaris City** (`metropolaris::city::1.36`, Solaris LOP): a tiled USD city from a street pattern, drawn curves, a
+- **Metropolaris City** (`metropolaris::city::1.37`, Solaris LOP): a tiled USD city from a street pattern, drawn curves, a
   GeoJSON file or a Blueprint. Terrain, zoning, parcels, buildings, street dressing, utilities, lookdev, atmosphere, camera
   culling and level of detail, versioned publishes.
-- **Metropolaris Building** (`metropolaris::building::1.36`, SOP): a detailed building from native SOP nodes and one VEX
+- **Metropolaris Building** (`metropolaris::building::1.37`, SOP): a detailed building from native SOP nodes and one VEX
   wrangle, exported as a USD model for the city's Asset Library.
 
-Highlights of the current version (1.36):
+Highlights of the current version (1.37):
+
+- **Vegetation**: a Vegetation tab with named Plantings (layered scatter of trees, understory, shrubs, flowers, grass, rocks and hedges) for
+  parks and any green area you draw, a Vegetation tool in the Interactive Mode (key G), and a realistic grass texture on every lawn by default.
+
+- **Inspect and Deploy anything**: Inspect shows the full card of any building, street asset or plant (district, Asset Library category and type,
+  asset, AOV ids). Drag a Library asset onto a street item or a plant to swap just that one.
+
+- **OSM Terminal**: Get Map From OpenStreetMap is now a terminal: search a place, select with Box, Polygon, Lasso, Brush, Paint, Erase, Districts,
+  Admin Areas or Real City, choose the layers and download only what lies inside the selection.
 
 - **Shores, bridges and interchanges**: draw a coast (Points, Freehand, Bezier, Grid Snap) with a sand beach, or an island ringed by sea; draw bridges and
   multi-level highway interchanges, in the Blueprint and in the viewport. **Demolish** takes any building or street asset, and the street paint now shows in the viewport.
