@@ -98,7 +98,8 @@ HINTS = {"inspect": [("Building details in the HUD", "hover"), ("Select the buil
                   ("Bed width, line mode, Grid Snap", "Interactive tab")],
          "veg": [("Give a green area the Planting (drag: every area touched)", "LMB click or drag"),
                  ("Draw a new green area on empty ground", "LMB drag"), ("Take the area's own Planting off", "Ctrl LMB"),
-                 ("Choose the Planting", "1 - 9")]}
+                 ("Choose the Planting", "1 - 9"),
+                 ("Select parks for Park Areas / Solo (drag: every park touched; Ctrl takes off; empty ground clears)", "Shift LMB")]}
 EMITTER_PICK = 8.0  # 1.28 Emitter: a click this close (m) to an emitter selects it
 EMITTER_COLORS = {"smoke": (.55, .5, .45, 1.0), "steam": (.9, .95, 1.0, 1.0), "fog": (.4, .8, 1.0, 1.0)}
 RING = 48
@@ -391,6 +392,10 @@ class CityState(object):
         self.linkroad = hou.GeometryDrawable(scene_viewer, G.Line, "metropolaris_linked_road")  # 1.21: picked on the map
         self.linkroad.setParams({"color1": hou.Vector4(YELLOW), "line_width": 3.0})
         self.link_serial = None
+        self.parks = hou.GeometryDrawable(scene_viewer, G.Line, "metropolaris_parks_selected")  # 1.38: the Park Areas selection
+        self.parks.setParams({"color1": hou.Vector4(YELLOW), "line_width": 3.5})
+        self.phover = hou.GeometryDrawable(scene_viewer, G.Line, "metropolaris_parks_hover")
+        self.phover.setParams({"color1": hou.Vector4(GREEN), "line_width": 2.0})
         self.ems = {}  # 1.28 Emitter: one point drawable per kind, and the selected one
         self.em_drag = self.em_drag_p = None
         self.cells = {}  # one point drawable per zone / height sign
@@ -447,6 +452,7 @@ class CityState(object):
     def onInterrupt(self, kwargs):
         self.ring.show(False)
         self.hbox.show(False)
+        self.phover.show(False)
         if self.hud is not None:
             self.hud.show(False)
 
@@ -507,7 +513,27 @@ class CityState(object):
     # ----- drawing
     def _drawables(self):
         return ([self.ring, self.hbox, self.sbox, self.locked, self.gone, self.ovr, self.marks, self.ghost, self.snapmark,
-                 self.linkroad] + list(self.cells.values()) + list(self.ems.values()))
+                 self.linkroad, self.parks, self.phover] + list(self.cells.values()) + list(self.ems.values()))
+
+    def _park_rings(self, ids):
+        """1.38: the rings of the green areas `ids` of the last build."""
+        return [ring for aid, ring in self._m()._LOT_CACHE.get("green_areas") or () if aid in ids] if ids else []
+
+    def _parks_draw(self):
+        """1.38 Vegetation: the Park Areas selection outlined in yellow (only in the Vegetation tool)."""
+        sel = self.node.evalParm("veg_sel").split() if self._mode() == "veg" else []
+        rings = self._park_rings(set(sel))
+        if rings:
+            self.parks.setGeometry(outline_geo(rings))
+        self.parks.show(bool(rings))
+
+    def _park_hover(self, mode, p):
+        """1.38 Vegetation: the green area under the mouse, outlined in green."""
+        area = self._m().green_area_at(p[0], p[2]) if mode == "veg" and p is not None else None
+        rings = self._park_rings({area}) if area else []
+        if rings:
+            self.phover.setGeometry(outline_geo(rings))
+        self.phover.show(bool(rings))
 
     def _linked(self):
         """1.21 Blueprint: follow a selection made on the map (a lot gets the selection box, a road its centre line)."""
@@ -534,10 +560,12 @@ class CityState(object):
     def _overlays(self, force=False):
         """Locked buildings (blue boxes), demolished footprints (red), and in the paint modes the painted cells."""
         ix, a, mode = self._index(), self._authored(), self._mode()
-        key = (id(ix), ix and ix["serial"], self.node.evalParm("authored") if self.stroke is None else None, mode)
+        key = (id(ix), ix and ix["serial"], self.node.evalParm("authored") if self.stroke is None else None, mode,
+               self.node.evalParm("veg_sel"))
         if key == self.drawn_key and not force and self.stroke is None:
             return
         self.drawn_key = key
+        self._parks_draw()
         rows = [ix["row"][i] for i in a["locked"] if ix and i in ix["row"]]
         self.locked.setGeometry(boxes_geo(box_corners(ix, rows) if rows else np.zeros((0, 8, 3))))
         self.locked.show(bool(rows))
@@ -1046,6 +1074,7 @@ class CityState(object):
             self._stroke_step(mode, p, ix, ctrl, shift)
         if self.stroke is not None and reason in (R.Changed, R.Picked):
             self._commit(mode, ix)
+        self._park_hover(mode, p)
         self._overlays()
         self._hud()
         if self.msg:
@@ -1117,9 +1146,13 @@ class CityState(object):
             if p is None:
                 return
             area = m.green_area_at(p[0], p[2])
-            if self.on is None:
-                self.on = ("draw", ctrl) if area is None and not ctrl else ("area", ctrl)
+            if self.on is None:  # Shift picks parks for Park Areas / Solo; else plant or draw
+                self.on = ("pick", ctrl) if shift else ("draw", ctrl) if area is None and not ctrl else ("area", ctrl)
                 self.vpts = []
+            if self.on[0] == "pick":
+                if area is not None and area not in self.ids:
+                    self.ids.append(area)
+                return
             if self.on[0] == "area" and area is not None and area not in self.ids:
                 self.ids.append(area)
             if self.on[0] == "draw" and (not self.vpts or np.hypot(*(p - self.vpts[-1])[[0, 2]]) > 2.0):
@@ -1211,7 +1244,17 @@ class CityState(object):
             self.assets = []
             self.snapmark.show(False)
         msg = None
-        if mode == "veg" and self.on is not None:  # 1.37 Vegetation
+        if mode == "veg" and self.on is not None and self.on[0] == "pick":  # 1.38: the Park Areas selection (veg_sel)
+            cur = self.node.evalParm("veg_sel").split()
+            new = ([] if not self.ids and not self.on[1] else [i for i in cur if i not in self.ids] if self.on[1]
+                   else cur + [i for i in self.ids if i not in cur])
+            self.scene_viewer.beginStateUndo("Metropolaris Park Areas")
+            try:
+                self.node.parm("veg_sel").set(" ".join(new))
+            finally:
+                self.scene_viewer.endStateUndo()
+            msg = "Metropolaris Park Areas: %d selected (press Scatter Selected on the Vegetation tab)." % len(new)
+        elif mode == "veg" and self.on is not None:  # 1.37 Vegetation
             name = self.node.parm("ia_veg_planting").evalAsString()
             try:
                 if self.on[0] == "area" and self.ids:

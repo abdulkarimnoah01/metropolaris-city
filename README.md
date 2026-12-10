@@ -34,13 +34,18 @@ The Battery to 120th Street, from OpenStreetMap, built with the city HDA and nat
 
 ## What is inside
 
-- **Metropolaris City** (`metropolaris::city::1.37`, Solaris LOP): a tiled USD city from a street pattern, drawn curves, a
+- **Metropolaris City** (`metropolaris::city::1.38`, Solaris LOP): a tiled USD city from a street pattern, drawn curves, a
   GeoJSON file or a Blueprint. Terrain, zoning, parcels, buildings, street dressing, utilities, lookdev, atmosphere, camera
   culling and level of detail, versioned publishes.
-- **Metropolaris Building** (`metropolaris::building::1.37`, SOP): a detailed building from native SOP nodes and one VEX
+- **Metropolaris Building** (`metropolaris::building::1.38`, SOP): a detailed building from native SOP nodes and one VEX
   wrangle, exported as a USD model for the city's Asset Library.
 
-Highlights of the current version (1.37):
+Highlights of the current version (1.38):
+
+- **Park groups**: select parks (in the list or with Shift+click in the viewport), press Scatter Selected and they become a named group with its own
+  scatter layers; only grouped parks scatter. Remove a group on its own, Promote To Template and Apply Template copy a group to other parks, and
+  Master Park scatters every park that is in no group. The parameter pane is three collapsible sections (Plan & Layout, Vegetation & Parks,
+  Lookdev & Atmosphere), and the lawn can be mixed from two scanned surface folders.
 
 - **Vegetation**: a Vegetation tab with named Plantings (layered scatter of trees, understory, shrubs, flowers, grass, rocks and hedges) for
   parks and any green area you draw, a Vegetation tool in the Interactive Mode (key G), and a realistic grass texture on every lawn by default.

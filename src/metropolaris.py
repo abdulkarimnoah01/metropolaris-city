@@ -233,7 +233,9 @@ DEFAULTS = dict(city_root="/World/City", tile_size=250.0, seed_layout=1, level_h
                 authored="", rules_zones="", bp_preview="",
                 fill_on=0, fill_density=40.0, fill_min=10.0, fill_max=40.0, fill_gap=4.0, seed_fill=1, fill_shapes=0.0,
                 lay_promenade=0, promenade_spacing=25.0, dress_curb=0.0,  # 1.23 11 Dress
-                grass_tex=0, grass_tile=4.0, plantings=[], veg_default="",  # 1.37 Vegetation: off in the pure API
+                grass_tex=0, grass_tile=4.0, plantings=[],  # 1.37 Vegetation: off in the pure API
+                grass_a="", grass_b="", grass_res="2k", grass_scan=1.0, grass_moss=.35, grass_moss_size=14.0,  # 1.38 scanned lawn
+                veg_m_density=1.0, veg_m_scale=1.0, veg_m_seed=0,  # 1.38 master defaults of every green area (an area's own values win)
                 deploy="off", deploy_assets=[],  # 1.27 Deploy: off = the blocking city
                 # 1.28 Atmosphere (read by the atmosphere node, ATMO_ONLY): off in the pure API
                 atmo_on=0, atmo_intensity=1.0, atmo_quality="preview", atmo_animate=0, atmo_wind_dir=0.0,
@@ -2378,9 +2380,114 @@ def grass_tex_dir(street_dir):
     return d.replace("\\", "/") if d and all(os.path.isfile(os.path.join(d, n)) for n in GRASS_TEXTURES) else ""
 
 
+SURFACE_CHANNELS = {"albedo": ("albedo", "diffuse", "basecolor"), "ao": ("ao",), "roughness": ("roughness",),
+                    "normal": ("normal",), "displacement": ("displacement", "height")}
+
+
+def surface_maps(folder, res="2k"):
+    """1.38: the maps of a scanned surface folder (Quixel Bridge layout: <id>_4K_Albedo.jpg beside the folder's json, the smaller sizes in
+    Thumbs/2k, Thumbs/1k): {"albedo", "ao", "roughness", "normal", "displacement": path}, only those found. Per map the size nearest to
+    `res` (1k / 2k / 4k / 8k) that is not above it, else the smallest above. {} when the folder is not one."""
+    folder = os.path.expanduser(os.path.expandvars(str(folder or "").strip()))
+    if not folder or not os.path.isdir(folder):
+        return {}
+    want = {"1k": 1, "2k": 2, "4k": 4, "8k": 8}.get(str(res).lower(), 2)
+    best = {}
+    for dp, dn, fn in os.walk(folder):
+        dn[:] = [d for d in dn if d.lower() != "previews"] if dp[len(folder):].count(os.sep) < 2 else []
+        for f in fn:
+            mt = re.match(r".*_(\d+)k_([a-z]+)\.(?:jpe?g|png|tiff?)$", f, re.I)
+            if not mt:
+                continue
+            size, ch = int(mt.group(1)), mt.group(2).lower()
+            for key, names in SURFACE_CHANNELS.items():
+                rank = (size > want, abs(size - want))
+                if ch in names and (key not in best or rank < best[key][0]):
+                    best[key] = (rank, os.path.join(dp, f).replace("\\", "/"))
+    return {k: v[1] for k, v in best.items()}
+
+
+def lawn_surfaces(P):
+    """1.38: the scanned surfaces of the lawn, [maps of Grass Surface, maps of Moss Surface], each only when its folder has an albedo map."""
+    res = P.get("grass_res", "2k")
+    return [s for s in (surface_maps(P.get("grass_a"), res), surface_maps(P.get("grass_b"), res)) if "albedo" in s]
+
+
+def _lawn_surface_material(stage, path, P, surfaces):
+    """1.38 Vegetation: the lawn from one or two scanned surfaces (Grass Surface, Moss Surface: albedo, AO, roughness, normal,
+    displacement), projected in world XZ, one repeat every Surface Size metres. Every map is read twice (the second read bigger, shifted)
+    and the two reads are blended through a slow noise, so no tile shows. Moss grows where a slow noise and the surfaces' height
+    difference agree (Moss Amount, Moss Patch Size): the moss fills the low places of the grass. AO darkens the albedo's cavities."""
+    mat = UsdShade.Material.Define(stage, path)
+    mat.GetPrim().SetCustomDataByKey("displayColor", Gf.Vec3f(*MATS["grass"][0]))  # _display_colors: the viewport colour
+    g = _MX(stage, path)
+    F, V3, C3, I1 = Sdf.ValueTypeNames.Float, Sdf.ValueTypeNames.Float3, Sdf.ValueTypeNames.Color3f, Sdf.ValueTypeNames.Int
+    x, y, z = g.split(g.n("ND_position_vector3", V3, space="world"), 3)
+    size = max(.05, float(P.get("grass_scan", 1.0)))
+    per = dict(uaddressmode="periodic", vaddressmode="periodic")
+
+    def noise(scale, off):  # 0..1, slow, in the ground plane
+        p3 = g.n("ND_combine3_vector3", V3, in1=g.add(g.div(x, scale), off), in2=off * .31, in3=g.add(g.div(z, scale), off * 1.7))
+        n = g.n("ND_fractal3d_float", F, position=p3, octaves=_K(3, I1))
+        return g.cl(g.add(.5, g.mul(n, .6)), 0.0, 1.0)
+
+    def tc(s, du, dv):
+        return g.vec2(g.add(g.div(x, s), du), g.add(g.div(z, s), dv))
+
+    brk = g.cl(g.mul(g.sub(noise(9.0, .31), .4), 5.0), 0.0, 1.0)  # which of the two reads shows
+
+    def twice(m_, ch, typ):
+        a = g.image(m_[ch], typ, tc(size, 0.0, 0.0), **per)
+        b = g.image(m_[ch], typ, tc(size * 1.37, .37, .71), **per)
+        if typ == "float":
+            return g.mix(a, b, brk)
+        return g.n({"color3": "ND_mix_color3", "vector3": "ND_mix_vector3"}[typ], {"color3": C3, "vector3": V3}[typ], bg=a, fg=b, mix=brk)
+
+    def layer(m_):
+        col = twice(m_, "albedo", "color3")
+        if "ao" in m_:  # the cavities of the scan
+            ao = g.mix(1.0, g.image(m_["ao"], "float", tc(size, 0.0, 0.0), **per), .85)
+            col = g.n("ND_multiply_color3FA", C3, in1=col, in2=ao)
+        rough = twice(m_, "roughness", "float") if "roughness" in m_ else g.add(g.mul(brk, 0.0), .8)
+        nrm = twice(m_, "normal", "vector3") if "normal" in m_ else None
+        h = g.image(m_["displacement"], "float", tc(size, 0.0, 0.0), **per) if "displacement" in m_ else g.add(g.mul(brk, 0.0), .5)
+        return col, rough, nrm, h
+
+    (cg, rg, ng, hg) = layer(surfaces[0])
+    col, rough, nrm, wgt = cg, rg, ng, None
+    if len(surfaces) > 1:
+        cm, rm, nm, hm = layer(surfaces[1])
+        amount = max(0.0, min(1.0, float(P.get("grass_moss", .35))))
+        msz = max(1.0, float(P.get("grass_moss_size", 14.0)))
+        mv = g.add(g.add(g.mul(noise(msz, .13), .6), g.mul(noise(msz * .23, .57), .4)), g.mul(g.sub(hm, hg), .5))
+        wgt = g.cl(g.add(g.mul(g.sub(mv, .5 + (.5 - amount) * .9), 3.5), .5), 0.0, 1.0)
+        col = g.n("ND_mix_color3", C3, bg=cg, fg=cm, mix=wgt)
+        rough = g.mix(rg, rm, wgt)
+        if ng is not None and nm is not None:
+            nrm = g.n("ND_mix_vector3", V3, bg=ng, fg=nm, mix=wgt)
+    col = g.n("ND_multiply_color3FA", C3, in1=col, in2=g.add(.88, g.mul(noise(23.0, .77), .24)))  # slow patches of lighter and darker lawn
+    col = g.n("ND_multiply_color3", C3, in1=col, in2=_K(Gf.Vec3f(1.04, 1.12, .92), C3))  # a little greener than the scans' neutral albedo
+    sh = UsdShade.Shader.Define(stage, path + "/surface")
+    sh.CreateIdAttr("ND_standard_surface_surfaceshader")
+    sh.CreateInput("base", F).Set(1.0)
+    sh.CreateInput("base_color", C3).ConnectToSource(col.sh.ConnectableAPI(), col.name)
+    sh.CreateInput("specular_roughness", F).ConnectToSource(rough.sh.ConnectableAPI(), rough.name)
+    sh.CreateInput("specular", F).Set(.3)
+    sh.CreateInput("metalness", F).Set(0.0)
+    if nrm is not None:
+        nm_ = g.n("ND_normalmap", V3, **{"in": nrm, "tangent": _K(Gf.Vec3f(1, 0, 0), V3)})
+        sh.CreateInput("normal", V3).ConnectToSource(nm_.sh.ConnectableAPI(), nm_.name)
+    mat.CreateSurfaceOutput("mtlx").ConnectToSource(sh.ConnectableAPI(), "out")
+    return mat
+
+
 def _grass_material(stage, path, P):
     """1.37 Vegetation: the lawn of every green area. Baked grass (colour, roughness, normal) projected in world XZ, one repeat every
-    Grass Tile metres (no UVs needed), with dry patches from a slow texture repeating every 60 m. None without the textures."""
+    Grass Tile metres (no UVs needed), with dry patches from a slow texture repeating every 60 m. None without the textures.
+    1.38: Grass Surface / Moss Surface folders (scans) replace the baked grass with a realistic mix of the two."""
+    surfaces = lawn_surfaces(P)
+    if surfaces:
+        return _lawn_surface_material(stage, path, P, surfaces[:2])
     tex = grass_tex_dir(P.get("street_tex") or street_tex_dir())
     if not tex:
         return None
@@ -2563,7 +2670,7 @@ _TILE_CACHE = {}  # one entry: the last authored tiles, for look-only edits
 STATIC_DRESSING = {"StreetLights", "Furniture", "StreetTrees", "Vehicles", "People", "Utilities", "Signals", "Cables", "Micro",
                    "Promenade", "Vegetation"}
 LOOK_ONLY = {"look", "look_on", "sign_intensity", "road_wear", "atmo_sky", "atmo_fog", "fog_visibility", "fog_height", "fog_color", "publish_dir",
-             "override_layer", "grass_tex", "grass_tile"}
+             "override_layer", "grass_tex", "grass_tile", "grass_a", "grass_b", "grass_res", "grass_scan", "grass_moss", "grass_moss_size"}
 # applied by optimize() after the tile caches: changing them reuses the cached tiles
 OPTIMIZE_ONLY = {"cam_on", "cam_prim", "cam_frame", "cam_frustum", "cam_margin", "cam_behind", "cam_behind_keep", "cam_distcull",
                  "cam_maxdist", "cam_density", "cam_dnear", "cam_dfar", "cam_dmin", "cam_seed", "lod_on", "lod_by", "lod_d1", "lod_d2",
@@ -2724,7 +2831,9 @@ def atmo_apply_preset(node):
 
 
 # 1.14: brush settings of the Interactive Mode viewer state; no node reads them, so changing a brush never cooks
-UI_ONLY = {"var_group", "ia_inspect", "ia_veg_planting", "veg_preset", "ia_mode", "ia_zone", "dp_zone", "dp_pick", "ia_radius", "ia_strength", "ia_info", "ia_road_class", "ia_snap", "ia_road_type", "ia_road_mode", "ia_grid_snap", "ia_road_h", "ia_ikind",
+UI_ONLY = {"var_group", "ia_inspect", "ia_veg_planting", "veg_sel",
+           "veg_tpl", "veg_tpl_dir",
+           "ia_mode", "ia_zone", "dp_zone", "dp_pick", "ia_radius", "ia_strength", "ia_info", "ia_road_class", "ia_snap", "ia_road_type", "ia_road_mode", "ia_grid_snap", "ia_road_h", "ia_ikind",
            "ia_shore_side", "ia_shore_island", "ia_shore_beach",  # 1.36
            "ia_stamp_src", "ia_stamp_fam",
            "ia_stamp_w", "ia_stamp_d", "ia_stamp_h", "ia_stamp_file", "ia_stamp_pick", "ia_stamp_size", "ia_stamp_rot",
@@ -3603,22 +3712,6 @@ VEG_LAYER = dict(name="layer", type="tree", density=1.0, spacing=4.0, clearance=
                  smin=.8, smax=1.2, turn=1.0, seed=0, on=1)
 VEG_KEYS = tuple(VEG_LAYER)
 VEG_MAX = 20000  # items per area and layer
-VEG_PRESETS = {
-    "City Park": [dict(name="canopy", type="tree", density=.8, spacing=7.0, clearance=3.0, edge=4.0, clump=.5, clump_size=30.0),
-                  dict(name="shrubs", type="shrub", density=3.0, spacing=2.0, clearance=1.0, edge=2.0, clump=.6, clump_size=15.0),
-                  dict(name="flowers", type="flower", density=6.0, spacing=.8, edge=3.0, clump=.85, clump_size=8.0, smin=.7, smax=1.1),
-                  dict(name="grass", type="grass", density=25.0, spacing=.5, edge=1.0, clump=.4, clump_size=6.0)],
-    "Formal Garden": [dict(name="hedges", type="hedge", density=1.5, spacing=3.0, clearance=1.5, edge=1.5, clump=0.0, turn=0.0, smin=1.0, smax=1.0),
-                      dict(name="clipped", type="tree", density=.5, spacing=8.0, clearance=2.5, edge=3.0, clump=0.0, smin=.6, smax=.7),
-                      dict(name="flowers", type="flower", density=12.0, spacing=.6, edge=1.0, clump=.3, clump_size=5.0)],
-    "Meadow": [dict(name="trees", type="tree", density=.15, spacing=14.0, clearance=4.0, edge=6.0, clump=.3, smin=.9, smax=1.4),
-               dict(name="tall grass", type="grass", density=40.0, spacing=.45, edge=.5, clump=.5, clump_size=10.0, smin=1.0, smax=1.6),
-               dict(name="flowers", type="flower", density=10.0, spacing=.5, edge=1.0, clump=.7, clump_size=12.0)],
-    "Woodland": [dict(name="canopy", type="tree", density=2.5, spacing=4.5, clearance=2.0, edge=2.0, clump=.3, clump_size=40.0, smin=.9, smax=1.5),
-                 dict(name="understory", type="shrub", density=6.0, spacing=1.5, clearance=.8, edge=1.0, clump=.5, clump_size=12.0),
-                 dict(name="ground", type="grass", density=20.0, spacing=.5, edge=.5, clump=.6, clump_size=8.0),
-                 dict(name="rocks", type="rock", density=.6, spacing=3.0, edge=1.0, clump=.7, clump_size=20.0, smin=.5, smax=1.6)]}
-
 
 def veg_layer(**kw):
     """A Planting layer with every key (VEG_LAYER's defaults for the missing ones). ValueError for an unknown key or type."""
@@ -3629,11 +3722,6 @@ def veg_layer(**kw):
     if out["type"] not in VEG_TYPES:
         raise ValueError("Vegetation layer %s: type %r (use %s)" % (out["name"], out["type"], ", ".join(VEG_TYPES)))
     return out
-
-
-def veg_preset(name):
-    """The layers of a built-in Planting (VEG_PRESETS), every key filled."""
-    return [veg_layer(**l) for l in VEG_PRESETS[name]]
 
 
 def _vhash(*cols):
@@ -4044,6 +4132,12 @@ def authored_load(text):
     out["plantings"] = {}
     for k, v in dict(a.get("plantings", {})).items():  # 1.37 Vegetation: green area id -> Planting name
         authored_planting(out, [k], v)
+    out["veg_area"] = {}
+    for k, v in dict(a.get("veg_area", {})).items():  # 1.38 Master / area values: green area id -> {"v": {key: number}, "lock": [key]}
+        if not isinstance(v, dict) or set(v) - {"v", "lock"} or not isinstance(v.get("v"), dict):
+            raise ValueError("Authored City Data: the area values of %s are {v: {...}, lock: [...]}" % k)
+        authored_veg_area(out, [k], "set", v["v"])
+        authored_veg_area(out, [k], "lock", {x: out["veg_area"][k]["v"][x] for x in v.get("lock", ()) if x in out["veg_area"].get(k, {}).get("v", {})})
     out["lookdev"] = {}
     for k, v in dict(a.get("lookdev", {})).items():  # 1.24 Lookdev
         if not isinstance(v, dict) or set(v) - set(LOOKDEV_KEYS):
@@ -4100,12 +4194,12 @@ def authored_dump(a):
              demolished=sorted(set(a["demolished"])), roads_removed=sorted(set(a["roads_removed"])),
              site={k: v for k, v in a.get("site", {}).items() if v and not (k == "cell" and v == FILL_CELL)},
              road_edits=a.get("road_edits", {}))
-    for k in ("site", "road_edits", "palettes", "dress", "lookdev", "edit", "removed", "swapped", "plantings"):
+    for k in ("site", "road_edits", "palettes", "dress", "lookdev", "edit", "removed", "swapped", "plantings", "veg_area"):
         if not a.get(k):
             a.pop(k, None)
     if not any(a.get(k) for k in ("zones", "height", "demolished", "locked", "roads", "roads_removed", "density", "districts",
                                   "reseed", "stamps", "styles", "overrides", "ground", "site", "road_edits", "palettes",
-                                  "dress", "lookdev", "edit", "removed", "swapped", "plantings")):
+                                  "dress", "lookdev", "edit", "removed", "swapped", "plantings", "veg_area")):
         return ""
     return json.dumps(a, sort_keys=True, separators=(",", ":"))
 
@@ -4534,22 +4628,23 @@ def plantings_of(node):
         for j in range(1, node.evalParm("vl_count%d" % i) + 1):
             g = lambda k: node.parm("vl_%s%d_%d" % (k, i, j))
             layers.append(veg_layer(**{k: (g(k).evalAsString() if k in ("name", "type") else g(k).eval()) for k in VEG_KEYS if g(k)}))
-        out.append(dict(name=node.evalParm("pl_name%d" % i).strip(), layers=layers))
+        pid = node.parm("pl_id%d" % i)  # 1.38: a stable id, so renaming a group keeps its areas (older groups: the name)
+        name = node.evalParm("pl_name%d" % i).strip()
+        out.append(dict(id=(pid.eval() if pid is not None else "") or name, name=name, layers=layers))
     return out
 
 
-def planting_add(node, preset="City Park", name=None):
-    """1.37 Vegetation tab: append a Planting with the layers of a built-in preset (VEG_PRESETS) to a city node; returns its name
-    (the preset's, numbered when it is taken)."""
+def _planting_write(node, base, layers):
+    """1.38: append a Planting of `layers` (veg_layer dicts) to a city node under the name `base` (numbered when taken); its name."""
     have = {p["name"] for p in plantings_of(node)}
-    base = name or preset
     name, k = base, 2
     while name in have:
         name, k = "%s %d" % (base, k), k + 1
     i = node.evalParm("plantings") + 1
     node.parm("plantings").set(i)
     node.parm("pl_name%d" % i).set(name)
-    layers = veg_preset(preset)
+    if node.parm("pl_id%d" % i) is not None:
+        node.parm("pl_id%d" % i).set("g" + hashlib.md5(("%s:%s:%s" % (name, i, time.time())).encode()).hexdigest()[:7])
     node.parm("vl_count%d" % i).set(len(layers))
     for j, L in enumerate(layers, 1):
         for k_, v in L.items():
@@ -4557,6 +4652,20 @@ def planting_add(node, preset="City Park", name=None):
             if p is not None:
                 p.set(v)
     return name
+
+
+def planting_id(node, name):
+    """1.38: the id of the group named `name` of a city node (the name when it has none yet), or None."""
+    return next((p["id"] for p in plantings_of(node) if p["name"] == name), None)
+
+
+def planting_copy(node, src, base):
+    """1.38: a new Planting that starts as a copy of the Planting `src` of a city node, named `base` (numbered when taken); its name.
+    ValueError when there is no Planting `src`."""
+    for p in plantings_of(node):
+        if p["name"] == src:
+            return _planting_write(node, base, p["layers"])
+    raise ValueError("There is no Planting named %r" % (src,))
 
 
 def authored_swap_assets(a, items, file=None):
@@ -4639,52 +4748,272 @@ def green_area_at(x, z):
     return None
 
 
-def veg_menu(node):
-    """1.37: the Planting menu (Default Planting, the tool's Planting): None, then the Vegetation tab's Plantings, as token, label."""
-    out = ["", "None"]
+def veg_menu(node, none=True):
+    """1.37: the Planting menu (Default Planting, the tool's Planting): None, then the Vegetation tab's Plantings, as token, label.
+    1.38: none=False leaves out None (the Park Areas menu)."""
+    out = ["", "None"] if none else []
     for p in plantings_of(node):
         if p["name"]:
-            out += [p["name"], p["name"]]
+            out += [p["id"], p["name"]]
     return out
 
 
-def planting_add_button(node):
-    """1.37 Vegetation tab, Add Planting: append the chosen preset as a new Planting (one undo step)."""
+def veg_area_rows(node):
+    """1.38 Park Areas: the green areas of the last build as [(id, m2, group name or '')] in id order. Empty before the first cook."""
+    A = authored_load(node.evalParm("authored"))
+    P = dict(plantings=plantings_of(node) + [g for g in (master_group(node),) if g])
+    names = {p["id"]: p["name"] for p in P["plantings"]}
+    return sorted((aid, abs(_area(ring)), names.get(planting_of(P, A, aid), "")) for aid, ring in _LOT_CACHE.get("green_areas") or ())
+
+
+def veg_area_menu(node):
+    """1.38: the Park Areas menu: token = area id, label = id, size and Planting."""
+    out = []
+    for aid, m2, name in veg_area_rows(node):
+        out += [aid, "%s  %s  %s" % (aid, "%.2f ha" % (m2 / 1e4) if m2 >= 1e4 else "%d m2" % round(m2), name or "(not scattered)")]
+    return out or ["", "(cook the city first)"]
+
+
+def veg_area_button(node, what):
+    """1.38 Park Areas buttons, one undo step each. `what`: 'all' / 'none' select; 'scatter' makes a new park group (Park Group N, one
+    tree layer, renamed in its own box under Park Groups) of the selected areas, moving them out of any group they were in;
+    'reset' takes the selected areas out of their group (they scatter nothing). Returns a message."""
     import hou
-    with hou.undos.group("Metropolaris Add Planting"):
-        name = planting_add(node, node.parm("veg_preset").evalAsString())
-        if not node.evalParm("veg_default"):
-            node.parm("veg_default").set(name)
-    return name
+    ids = node.evalParm("veg_sel").split()
+    with hou.undos.group("Metropolaris Park Areas: %s" % what):
+        if what in ("all", "none"):
+            node.parm("veg_sel").set(" ".join(r[0] for r in veg_area_rows(node)) if what == "all" else "")
+            return "%s areas selected" % len(node.evalParm("veg_sel").split())
+        if not ids:
+            return "Select one or more green areas first"
+        a = authored_load(node.evalParm("authored"))
+        if what == "reset":
+            authored_planting(a, ids, None)
+            msg = "%d areas out of their group" % len(ids)
+        else:
+            name = _planting_write(node, "Park Group", [veg_layer(name="trees")])
+            authored_planting(a, ids, planting_id(node, name))
+            msg = "%d areas scattered as %s: rename it and set its layers under Park Groups" % (len(ids), name)
+        text = authored_dump(a)
+        if text != node.evalParm("authored"):
+            node.parm("authored").set(text)
+    return msg
+
+
+def veg_group_remove(node, parm):
+    """1.38 Park Groups, Remove Group (the button of group number N): delete that group with its layers and take its areas out of it
+    (they scatter nothing). One undo step. Returns a message."""
+    import hou
+    i = int(re.search(r"(\d+)$", parm.name()).group(1))
+    grp = plantings_of(node)[i - 1]
+    with hou.undos.group("Metropolaris Remove Group"):
+        a = authored_load(node.evalParm("authored"))
+        mine = [k for k, v in a.get("plantings", {}).items() if v in (grp["id"], grp["name"])]
+        if mine:
+            authored_planting(a, mine, None)
+            text = authored_dump(a)
+            if text != node.evalParm("authored"):
+                node.parm("authored").set(text)
+        node.parm("plantings").removeMultiParmInstance(i - 1)
+    return "%s removed (%d areas no longer scattered)" % (grp["name"], len(mine))
+
+
+def veg_say(msg):
+    """1.38: show a Park Areas button's message in Houdini's status bar (nothing without the interface). Returns msg."""
+    try:
+        import hou
+        if hou.isUIAvailable():
+            hou.ui.setStatusMessage(str(msg))
+    except Exception:
+        pass
+    return msg
+
+
+# ----- 1.38 Master / area values: creative values over the Planting, resolved from the most specific authored one
+VEG_AREA = {"density": (1.0, 0.0, 5.0), "scale": (1.0, .1, 5.0), "seed": (0, 0, 9999)}  # key: (master default, lowest, highest)
+VEG_STATES = ("Inherited", "Local", "Locked")
+
+
+def _veg_area_value(key, v):
+    lo, hi = VEG_AREA[key][1:]
+    try:
+        v = int(v) if key == "seed" and float(v) == int(float(v)) else float(v)
+    except (TypeError, ValueError):
+        raise ValueError("Area %s is a number, not %r" % (key, v))
+    if key == "seed" and not isinstance(v, int):
+        raise ValueError("Area seed is a whole number, not %r" % (v,))
+    if not lo <= v <= hi:
+        raise ValueError("Area %s runs from %s to %s, not %s" % (key, lo, hi, v))
+    return v
+
+
+def authored_veg_area(a, ids, op, values=None):
+    """1.38 Master / area values: per green area `ids`, creative values (VEG_AREA: density, scale, seed multipliers / offset) over the
+    master defaults (veg_m_*). op 'set' writes `values` {key: number} as Local values (a Locked key keeps its value); 'lock' makes the
+    keys of `values` Locked at those numbers (batch edits leave them); 'unlock' keeps the number but allows batch edits again;
+    'reset' takes the unlocked Local values of the keys in `values` (all keys when None) off, so the area inherits the master.
+    ValueError for a bad id, key or number. Returns a."""
+    if op not in ("set", "lock", "unlock", "reset"):
+        raise ValueError("Area values: op is set, lock, unlock or reset, not %r" % (op,))
+    keys = list(VEG_AREA if values is None else values)
+    bad = [k for k in keys if k not in VEG_AREA]
+    if bad:
+        raise ValueError("Area values: unknown %s (use %s)" % (", ".join(map(str, bad)), ", ".join(VEG_AREA)))
+    table = a.setdefault("veg_area", {})
+    for i in ids:
+        if not isinstance(i, str) or not i:
+            raise ValueError("A green area id is a string, not %r" % (i,))
+        rec = table.setdefault(i, {"v": {}, "lock": []})
+        for k in keys:
+            if op == "set" and k not in rec["lock"]:
+                rec["v"][k] = _veg_area_value(k, values[k])
+            elif op == "lock":
+                rec["v"][k] = _veg_area_value(k, values[k])
+                if k not in rec["lock"]:
+                    rec["lock"].append(k)
+            elif op == "unlock" and k in rec["lock"]:
+                rec["lock"].remove(k)
+            elif op == "reset" and k not in rec["lock"]:
+                rec["v"].pop(k, None)
+        rec["lock"] = [k for k in VEG_AREA if k in rec["lock"] and k in rec["v"]]
+        if not rec["v"]:
+            table.pop(i)
+    return a
+
+
+def veg_master(P):
+    """1.38: the master defaults {key: value} of the Vegetation & Parks > Park Areas > Master Defaults group."""
+    return {k: P.get("veg_m_" + k, VEG_AREA[k][0]) for k in VEG_AREA}
+
+
+def veg_area_values(master, A, aid):
+    """1.38: {key: (value, state)} of green area `aid`: its own authored value (Local, or Locked) or the master's (Inherited)."""
+    rec = (A.get("veg_area") or {}).get(aid) or {}
+    return {k: ((rec["v"][k], "Locked" if k in rec.get("lock", ()) else "Local") if k in rec.get("v", {}) else (master[k], "Inherited"))
+            for k in VEG_AREA}
+
+
+def veg_area_layers(layers, vals):
+    """1.38: the Planting `layers` with an area's values: density multiplied, scale ranges multiplied, seed offset added.
+    vals = (density, scale, seed). The ids of the plants do not change with them (density only adds)."""
+    d, s, sd = vals
+    return [dict(L, density=L["density"] * d, smin=L["smin"] * s, smax=L["smax"] * s, seed=int(L["seed"]) + int(sd)) for L in layers]
+
+
+
+# ----- 1.38 Templates: a dressed area (its Planting and values) saved as a JSON file and applied to other areas
+def _tpl_dir(node):
+    return node.evalParm("veg_tpl_dir").replace("\\", "/").rstrip("/")
+
+
+def _tpl_file(node, name):
+    return "%s/%s.json" % (_tpl_dir(node), re.sub(r"[^\w .-]", "_", name).strip() or "template")
+
+
+def veg_template_menu(node):
+    """1.38: the template files of the Templates folder: token = file name, label = its name."""
+    d = _tpl_dir(node)
+    out = []
+    for f in sorted(os.listdir(d)) if os.path.isdir(d) else ():
+        if f.lower().endswith(".json"):
+            out += [f, f[:-5]]
+    return out or ["", "(no templates yet)"]
+
+
+def veg_template_promote(node, parm):
+    """1.38 Promote To Template (the button of group number N under Park Groups): save that group's layers, and the areas it scatters
+    (the source), to the Templates folder as <group name>.json (a file of that name is replaced); the Template menu then lists it.
+    Returns a message."""
+    i = int(re.search(r"(\d+)$", parm.name()).group(1))
+    grp = plantings_of(node)[i - 1]
+    A = authored_load(node.evalParm("authored"))
+    src = sorted(k for k, v in A.get("plantings", {}).items() if v in (grp["id"], grp["name"]))
+    doc = dict(metropolaris_template=1, name=grp["name"], layers=grp["layers"], source_areas=src)
+    path = _tpl_file(node, grp["name"])
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, indent=1, sort_keys=True)
+    node.parm("veg_tpl").set(os.path.basename(path))
+    return "Saved template %s (%d layers, %d source areas): apply it under Templates" % (grp["name"], len(grp["layers"]), len(src))
+
+
+def veg_template_apply(node):
+    """1.38 Apply Template: scatter the parks with the template of the menu: its layers as a park group named after it (an existing
+    group of that name with the same layers is reused). Parks selected in Areas get it; with none selected, every green area gets it
+    except the template's source areas, which keep their own group. One undo step. Returns a message."""
+    import hou
+    fname = node.parm("veg_tpl").evalAsString()
+    path = "%s/%s" % (_tpl_dir(node), fname)
+    if not fname or not os.path.isfile(path):
+        return "Choose a template first (Promote To Template, in a group, makes one)"
+    try:
+        with open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        layers = [veg_layer(**l) for l in doc["layers"]]
+        source = [str(x) for x in doc.get("source_areas", ())]
+    except (ValueError, KeyError, TypeError) as exc:
+        return "%s is not a Metropolaris template (%s)" % (fname, exc)
+    ids = node.evalParm("veg_sel").split() or [r[0] for r in veg_area_rows(node) if r[0] not in source]
+    if not ids:
+        return "No parks to apply it to (cook the city, or select parks)"
+    with hou.undos.group("Metropolaris Apply Template"):
+        name = str(doc.get("name") or fname[:-5]).strip()
+        a = authored_load(node.evalParm("authored"))
+        used = {a.get("plantings", {}).get(k) for k in source}  # the source's own group is never shared: a copy is independent
+        same = next((p["id"] for p in plantings_of(node) if p["layers"] == layers and p["id"] not in used and p["name"] not in used
+                     and p["name"].split(" ")[0] == name.split(" ")[0]), None)
+        gid = same or planting_id(node, _planting_write(node, name, layers))
+        authored_planting(a, ids, gid)
+        text = authored_dump(a)
+        if text != node.evalParm("authored"):
+            node.parm("authored").set(text)
+    return "%d parks scattered with %s" % (len(ids), name)
+
+
+def master_group(node):
+    """1.38 Master Park: the group of the parks that are in no group of their own, {"id": "master", "name", "layers"}; None while
+    Scatter All Other Parks is off."""
+    if not node.evalParm("veg_master_on"):
+        return None
+    layers = []
+    for j in range(1, node.evalParm("ml_count") + 1):
+        g = lambda k: node.parm("ml_%s%d" % (k, j))
+        layers.append(veg_layer(**{k: (g(k).evalAsString() if k in ("name", "type") else g(k).eval()) for k in VEG_KEYS if g(k)}))
+    return dict(id="master", name="Master Park", layers=layers)
 
 
 def planting_of(P, A, area_id):
-    """1.37: the Planting name an area gets: its own (authored["plantings"]) or Default Planting (veg_default); '' for none."""
-    names = {p.get("name") for p in P.get("plantings") or ()}
-    name = A.get("plantings", {}).get(area_id) or P.get("veg_default") or ""
-    return name if name in names else ""
+    """1.37: the id of the Planting group an area is scattered with (authored["plantings"]; an older name works too); '' for none."""
+    group = A.get("plantings", {}).get(area_id) or ""
+    for p in P.get("plantings") or ():
+        if group and group in (p.get("id"), p.get("name")) and p.get("id") != "master":
+            return p.get("id") or p.get("name") or ""
+    return "master" if any(p.get("id") == "master" for p in P.get("plantings") or ()) else ""
 
 
 def _vegetation(P, A, osite, park_lots, zone_of, flots, polys, lines, choice, gy, hfun, wl, skey):
     """1.37 Vegetation: ({"veg:<layer>": [(id, model, (x, y, z), yaw, scale)]}, planted area ids), cached on its inputs. A plant
     takes a Library Park asset of its layer's type (Deploy; trees also the Street Dressing trees), else the built-in proxy."""
-    plant = {p["name"]: p["layers"] for p in P.get("plantings") or () if p.get("name")}
+    plant = {p.get("id") or p["name"]: p["layers"] for p in P.get("plantings") or () if p.get("name")}
     areas = veg_areas(P, A, osite, park_lots, zone_of, flots)
     _LOT_CACHE["green_areas"] = areas  # green_area_at (the Vegetation tool)
-    use = [(aid, ring, planting_of(P, A, aid)) for aid, ring in areas]
+    mast = veg_master(P)  # 1.38: an area's density, scale and seed: its own value, else the master's
+    use = [(aid, ring, planting_of(P, A, aid), tuple(v[0] for v in veg_area_values(mast, A, aid).values())) for aid, ring in areas]
     use = [u for u in use if u[2]]
+    planted = {u[0] for u in use}
     vkey = (skey, repr(sorted(plant.items())), repr(use), P["seed_dressing"]) if use else None
     if vkey is not None and _LOT_CACHE.get("vkey") == vkey:
-        return _LOT_CACHE["veg_items"], {u[0] for u in use}
+        return _LOT_CACHE["veg_items"], planted
     holes = [f["ring"] for f in polys if f["kind"] == "water"] + [r["pts"] for r in osite.get("lakes", ())]
     out, types = {}, {}
-    for aid, ring, name in use:
+    for aid, ring, name, vals in use:
         if wl is not None and hfun is not None:
             mid = (sum(q[0] for q in ring) / len(ring), sum(q[1] for q in ring) / len(ring))
             if float(hfun(*mid)) < wl + .5:
                 continue
         near_ = _open_roads(_ground_roads(lines), ring, 40.0 + P["sidewalk"])
-        got = veg_scatter(ring, plant[name], P["seed_dressing"], aid, holes, lambda xs, zs: _off_road(near_, xs, zs, P["sidewalk"]))
+        got = veg_scatter(ring, veg_area_layers(plant[name], vals), P["seed_dressing"], aid, holes,
+                          lambda xs, zs: _off_road(near_, xs, zs, P["sidewalk"]))
         for L in plant[name]:
             L = veg_layer(**L)
             lname = str(L["name"]).strip() or L["type"]
@@ -4702,7 +5031,7 @@ def _vegetation(P, A, osite, park_lots, zone_of, flots, polys, lines, choice, gy
                 else:
                     items.append((iid, VEG_PROXY[ty], q, yaw, (s, s, s)))
     _LOT_CACHE.update(vkey=vkey, veg_items=out, veg_types=types)
-    return out, {u[0] for u in use}
+    return out, planted
 
 
 def _asset_arrays():
@@ -9944,7 +10273,7 @@ def _atmo_range_cb(event, frame):
     import hou
     if event != hou.playbarEvent.GlobalFrameRangeChanged:
         return
-    t = hou.nodeType(hou.lopNodeTypeCategory(), "metropolaris::city::1.37")
+    t = hou.nodeType(hou.lopNodeTypeCategory(), "metropolaris::city::1.38")
     for n in t.instances() if t else ():
         if n.evalParm("atmo_on") and not n.evalParm("atmo_shot_range"):
             atmo_sync_shot(n)
@@ -10411,8 +10740,10 @@ def cook(lop):
     """Called by the Python LOP inside the HDA."""
     import hou
     hda = lop.parent()
+    # 1.38: a tab, section or group folder holds only which one is open: reading it made opening a section cook the city
     P = {p.name(): (p.evalAsString() if isinstance(p.parmTemplate(), hou.MenuParmTemplate) else p.eval())
-         for p in hda.parms() if not isinstance(p.parmTemplate(), (hou.ButtonParmTemplate, hou.SeparatorParmTemplate, hou.LabelParmTemplate))
+         for p in hda.parms() if not isinstance(p.parmTemplate(), (hou.ButtonParmTemplate, hou.SeparatorParmTemplate, hou.LabelParmTemplate,
+                                                                    hou.FolderSetParmTemplate))
          and p.name() not in OPTIMIZE_ONLY and p.name() not in UI_ONLY and not atmo_only(p.name())}
     # 1.12: the camera, LOD, display and viewport-proxy parameters are read by the next node (cook_optimize), so editing them
     # or scrubbing the frame never re-cooks the city
@@ -10439,7 +10770,8 @@ def cook(lop):
     P["roof_lib"] = load_library(P["library_csv"], "", P["prop_max_tris"], "Rooftop") if csv_on else []
     P["deploy_assets"] = json.loads(P["deploy_assets"] or "[]")
     P["street_tex"] = street_tex_dir(hda.type().definition().libraryFilePath())  # 1.35: the road material's baked textures
-    P["plantings"] = plantings_of(hda)  # 1.37 Vegetation
+    P["plantings"] = plantings_of(hda) + [g for g in (master_group(hda),) if g]  # 1.37 Vegetation; 1.38 the Master Park last
+    # 1.38 Solo: read here, never through the generic loop (UI_ONLY), so a selection changed while Solo is off cooks nothing
     missing = []
     if P["deploy"] != "off":  # 1.27: only the Deploy snapshot places buildings and street dressing; library.json is not read
         P["library"], P["models"] = [], []

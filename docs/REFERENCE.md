@@ -321,6 +321,21 @@ Demo `demos/metropolaris_markings.hip`.
   the release). *Sidewalks & Markings* switches the paint, **Paint Wear** (`road_wear`, look only: no recook of the tiles) fades and
   cracks it. Streets read at the same quality in a close render and in the viewport (Houdini GL / Storm).
 
+## Park groups, templates and sections (1.38)
+
+- **Sections.** The parameter pane is three sections that open and close: **Plan & Layout**, **Vegetation & Parks** (Park Areas, Park Groups,
+  Templates, Master Park, Lawn) and **Lookdev & Atmosphere**. A new city opens Plan & Layout.
+- **Park Areas.** Lists the green areas of the last cook (Blueprint parks, park lots, park parcels) with size and group. Select in the list or in the
+  viewport (Vegetation tool, key G: Shift+click or drag picks parks, Ctrl+Shift takes them off, empty ground clears). Nothing scatters until a park is
+  in a group: **Scatter Selected** makes a new group of the selected parks (one *trees* layer to start with); *Remove From Group* takes them out.
+- **Park Groups.** One named group per Scatter Selected, with scatter layers of its own; renaming keeps its parks, *Remove Group* deletes it and frees
+  its parks, and editing one group only moves its own parks.
+- **Templates.** *Promote To Template* saves a group's layers as `<Folder>/<name>.json` (default `$HIP/templates/vegetation`). *Apply Template* gives an
+  independent copy group to the selected parks, or with none selected to every green area except the template's source parks.
+- **Master Park.** *Scatter All Other Parks* (off by default) scatters every park in no group with its own layers.
+- **Lawn from scans.** *Grass Surface* and *Moss Surface* take two surface folders (Quixel Bridge layout); the lawn mixes them in Karma (*Moss Amount*,
+  *Moss Patch Size*, *Surface Size*, *Surface Resolution*). Empty: the baked grass. The scans are not shipped.
+
 ## Inspect, Deploy anything, Vegetation and the OSM Terminal (1.37)
 
 - **Inspect tells everything.** Inspect (Interactive tab, key Q) shows, for the building under the cursor, its id, district, Asset Library category and

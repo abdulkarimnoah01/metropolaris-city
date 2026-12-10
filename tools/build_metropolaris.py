@@ -1,4 +1,4 @@
-"""Build otls/metropolaris_city_1.37.hda from src/, plus the demo HIP and published USD. Run with hython.
+"""Build otls/metropolaris_city_1.38.hda from src/, plus the demo HIP and published USD. Run with hython.
 
     hython tools/build_metropolaris.py
 """
@@ -17,8 +17,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))).replace("\\",
 # otls/ beside the HIP: Houdini scans $HIP/otls on load, so the project folder can move
 # METROPOLARIS_OTLS_DIR builds into another folder (e.g. otls/h20.5 with an older Houdini) and skips the demo files
 OTLS = os.environ.get("METROPOLARIS_OTLS_DIR", "").replace("\\", "/") or ROOT + "/otls"
-HDA = OTLS + "/metropolaris_city_1.37.hda"
-ATMO_LAYER = "metropolaris::atmolayer::1.37"  # stored in HDA beside the city
+HDA = OTLS + "/metropolaris_city_1.38.hda"
+ATMO_LAYER = "metropolaris::atmolayer::1.38"  # stored in HDA beside the city
 HIP = ROOT + "/metropolaris_demo_v003.hip"
 PY = hou.scriptLanguage.Python
 
@@ -95,24 +95,85 @@ def _vegetation():
              flt("vl_smax#_#", "Scale Max", VL["smax"], .05, 5, "The largest plant."),
              flt("vl_turn#_#", "Random Turn", VL["turn"], 0, 1, "0: every plant faces the same way. 1: any turn."),
              num("vl_seed#_#", "Seed", VL["seed"], 0, 9999, "Another seed: another layout of this layer."))
-    dflt = txt("veg_default", "Default Planting", "", "The Planting every green area without its own gets (park lots, park "
-               "parcels, Blueprint parks, drawn green areas). None keeps the old park trees.", **VEG_MENU)
-    tool = txt("ia_veg_planting", "Planting", "", "The Planting the Vegetation tool (G) gives the areas you click. None: a drawn "
+    tool = txt("ia_veg_planting", "Planting", "", "The park group the Vegetation tool (G) gives the areas you click. None: a drawn "
                "area stays a plain lawn.", **VEG_MENU)
-    return (hou.ToggleParmTemplate("grass_tex", "Grass Texture", default_value=True,
-                                   help="Green areas get the textured lawn (baked grass, dry patches) in Karma; off: flat green. "
-                                        "Changing it never rebuilds the tiles."),
-            off_unless(flt("grass_tile", "Grass Tile", 4.0, .5, 20, "Metres. One repeat of the grass texture."), "{ grass_tex == 0 }"),
-            dflt,
-            menu("veg_preset", "Preset", tuple(m.VEG_PRESETS), tuple(m.VEG_PRESETS),
-                 "The built-in Planting Add Planting copies: City Park, Formal Garden, Meadow, Woodland."),
-            hou.ButtonParmTemplate("veg_add", "Add Planting", script_callback="hou.phm().planting_add_button(kwargs['node'])",
-                                   script_callback_language=PY, help="Append the preset as a new Planting (editable below). The "
-                                   "first one also becomes Default Planting. Undoable."),
-            hou.FolderParmTemplate("plantings", "Plantings", folder_type=hou.folderType.MultiparmBlock, parm_templates=(
-                txt("pl_name#", "Name", "Planting", "The Planting's name: Default Planting and the Vegetation tool pick it by name."),
-                hou.FolderParmTemplate("vl_count#", "Layers", folder_type=hou.folderType.MultiparmBlock, parm_templates=layer))),
-            tool)
+    def area_btn(name, label, what, h, join=True):
+        return hou.ButtonParmTemplate(name, label, script_callback="hou.phm().veg_say(hou.phm().veg_area_button(kwargs['node'], %r))" % what,
+                                      script_callback_language=PY, help=h, join_with_next=join)
+
+    def tpl_btn(name, label, fn, h, join=True):
+        return hou.ButtonParmTemplate(name, label, script_callback="hou.phm().veg_say(hou.phm().%s(kwargs['node']))" % fn,
+                                      script_callback_language=PY, help=h, join_with_next=join)
+
+    sel_menu = dict(item_generator_script="hou.phm().veg_area_menu(kwargs['node'])", item_generator_script_language=PY,
+                    menu_type=hou.menuType.StringToggle)
+    areas = group("g_veg_areas", "Park Areas",  # 1.38: select, name, Scatter Selected
+                  txt("veg_sel", "1  Areas", "", "Pick the green areas to scatter: one park or several (or Shift + click them in the "
+                      "Vegetation tool). Blueprint parks, park lots and park parcels of the last cook, with their size and group. "
+                      "Empty until the city has cooked.", **sel_menu),
+                  area_btn("veg_sel_all", "Select All", "all", "Select every green area."),
+                  area_btn("veg_sel_none", "Select None", "none", "Clear the selection.", False),
+                  area_btn("veg_scatter", "2  Scatter Selected", "scatter", "Make a new park group of the selected areas, under Park "
+                           "Groups: name it there and set its layers. Only the areas in a group are scattered."),
+                  area_btn("veg_reset", "Remove From Group", "reset", "Take the selected areas out of their group: they scatter nothing "
+                           "(the old park trees stay).", False))
+    plantings = group("g_veg_plantings", "Park Groups",
+                      hou.FolderParmTemplate("plantings", "Groups", folder_type=hou.folderType.MultiparmBlock, parm_templates=(
+                          txt("pl_name#", "Name", "Park Group", "The group's name: rename it as you like. Its areas stay with it."),
+                          hou.ButtonParmTemplate("pl_remove#", "Remove Group", script_callback_language=PY,
+                                                 script_callback="hou.phm().veg_say(hou.phm().veg_group_remove(kwargs['node'], kwargs['parm']))",
+                                                 help="Delete this group and its layers. Its areas stop scattering.", join_with_next=True),
+                          hou.ButtonParmTemplate("pl_promote#", "Promote To Template", script_callback_language=PY,
+                                                 script_callback="hou.phm().veg_say(hou.phm().veg_template_promote(kwargs['node'], kwargs['parm']))",
+                                                 help="Save this group's layers as a template file (the Templates section lists it) "
+                                                      "and remember the parks it scatters as the template's source."),
+                          hidden(txt("pl_id#", "Id", "", "The group's stable id (areas follow the id, so a rename keeps them).")),
+                          hou.FolderParmTemplate("vl_count#", "Layers", folder_type=hou.folderType.MultiparmBlock, parm_templates=layer))))
+    templates = group("g_veg_templates", "Templates",
+                      txt("veg_tpl_dir", "Folder", "$HIP/templates/vegetation", "Where a group's Promote To Template saves its .json "
+                          "files, and the folder the Template menu lists. Copy a file in or out to share a template between projects.",
+                          **dict(string_type=hou.stringParmType.FileReference, file_type=hou.fileType.Directory)),
+                      txt("veg_tpl", "Template", "", "The template Apply Template scatters parks with: its layers as a park group.",
+                          item_generator_script="hou.phm().veg_template_menu(kwargs['node'])",
+                          item_generator_script_language=PY, menu_type=hou.menuType.Normal),
+                      tpl_btn("veg_tpl_apply", "Apply Template", "veg_template_apply",
+                              "Scatter the parks selected in Areas with the template; with none selected, every other park, "
+                              "everything except the template's source parks (which keep their own group).", False),
+                      collapsed=True)
+    ml = []  # 1.38 Master Park: the same layer parms, named ml_<key>#
+    for lt in layer:
+        c = lt.clone()
+        c.setName(lt.name().replace("vl_", "ml_").replace("#_#", "#"))
+        ml.append(c)
+    master = group("g_veg_master", "Master Park",
+                   hou.ToggleParmTemplate("veg_master_on", "Scatter All Other Parks", default_value=False,
+                                          help="Scatter every park that is in no group of its own with the Master Park's layers below. "
+                                               "Parks in a group keep that group. Off: only the parks in a group scatter."),
+                   hou.FolderParmTemplate("ml_count", "Layers", folder_type=hou.folderType.MultiparmBlock, parm_templates=ml),
+                   collapsed=True)
+    surf = dict(string_type=hou.stringParmType.FileReference, file_type=hou.fileType.Directory)
+    lawn = group("g_veg_lawn", "Lawn",
+                 hou.ToggleParmTemplate("grass_tex", "Grass Texture", default_value=True,
+                                        help="Green areas get the textured lawn in Karma; off: flat green. Changing it never rebuilds "
+                                             "the tiles."),
+                 off_unless(flt("grass_tile", "Grass Tile", 4.0, .5, 20, "Metres. One repeat of the built-in baked grass (used while "
+                                "Grass Surface is empty)."), "{ grass_tex == 0 } { grass_a != \"\" }"),
+                 off_unless(txt("grass_a", "Grass Surface", "", "1.38: a scanned surface folder (Quixel Bridge layout: <id>_4K_Albedo.jpg, "
+                                "Roughness, Normal, AO, Displacement) for the grass. Empty: the built-in baked grass. Not shipped with "
+                                "Metropolaris: the folder stays on your disk.", **surf), "{ grass_tex == 0 }"),
+                 off_unless(txt("grass_b", "Moss Surface", "", "A second surface mixed into the first: moss grows in the low places of "
+                                "the grass, in slow patches. Empty: the grass alone.", **surf), "{ grass_tex == 0 } { grass_a == \"\" }"),
+                 off_unless(flt("grass_moss", "Moss Amount", .35, 0, 1, "Share of the lawn the moss covers (0 none, 1 nearly all)."),
+                            "{ grass_tex == 0 } { grass_b == \"\" }"),
+                 off_unless(flt("grass_moss_size", "Moss Patch Size", 14, 1, 100, "Metres across the larger moss patches."),
+                            "{ grass_tex == 0 } { grass_b == \"\" }"),
+                 off_unless(flt("grass_scan", "Surface Size", 1.0, .1, 10, "Metres one repeat of a scanned surface covers (a Quixel scan "
+                                "is 1 m, so 1 gives true blade size). Each map is read twice at different scales, so no tile shows."),
+                            "{ grass_tex == 0 } { grass_a == \"\" }"),
+                 menu("grass_res", "Surface Resolution", ("1k", "2k", "4k"), ("1K", "2K", "4K"),
+                      "The size of the surface maps read (the nearest the folder has). 4K needs a lot of texture memory; "
+                      "changing it never rebuilds the tiles.", d=1))
+    return (areas, plantings, templates, master, lawn, tool)
 
 
 def hide_label(t):  # a label parm with an empty label shows its name: hide the label column
@@ -573,7 +634,7 @@ def _variation():
     return out
 
 
-ptg = hou.ParmTemplateGroup((
+TABS = (  # 1.38: the tabs in build order; the three sections below sort them (Vegetation is a section of its own)
     BLUEPRINT,
     folder("Plan",
            hou.MenuParmTemplate("plan_source", "Plan", ("demo", "sop", "none", "grid", "blueprint"),
@@ -733,7 +794,6 @@ ptg = hou.ParmTemplateGroup((
            num("seed_massing", "Massing Seed", 1, 0, 9999, "Varies building heights only."),
            txt("suppress_ids", "Suppress IDs", "", "Space separated stable IDs (features or buildings) to leave out."), name="f_architecture"),
     folder("Variation", *_variation()),  # 1.33
-    folder("Vegetation", *_vegetation()[:-1]),  # 1.37
     folder("Lookdev",  # 1.26: the light and lit windows, from Architecture and Dressing
            hou.ToggleParmTemplate("look_on", "Lookdev", default_value=True,
                                   help="Master switch (1.33). Off: the city authors no sun, sky or glowing signs and windows, so "
@@ -1016,7 +1076,20 @@ ptg = hou.ParmTemplateGroup((
                                   help="Installed copy: download and install the latest release (checksum checked). Git clone: pull "
                                        "(fast-forward only), reload and install new HDA files. Then offers to move this scene's "
                                        "Metropolaris nodes to the newest version. Asks first.")),
-))
+)
+
+
+def section(label, name, *parms, open_=False):
+    """1.38: a section of the parameter pane, a collapsible folder that opens and closes (its tabs, groups and parameters inside).
+    It starts closed (a collapsible's value is 1 while it is open; the asset keeps no default, OnCreated opens s_plan)."""
+    return hou.FolderParmTemplate(name, label, parm_templates=parms, folder_type=hou.folderType.Collapsible)
+
+
+SEC_LOOK = ("Lookdev", "Atmosphere")  # the tabs of the Lookdev & Atmosphere section; every other tab is in Plan & Layout
+ptg = hou.ParmTemplateGroup((
+    section("Plan & Layout", "s_plan", *[t for t in TABS if t.label() not in SEC_LOOK]),
+    section("Vegetation & Parks", "s_vegetation", *_vegetation()[:-1]),  # 1.37 the Vegetation tab, 1.38 a section of its own
+    section("Lookdev & Atmosphere", "s_look", *[t for t in TABS if t.label() in SEC_LOOK])))
 
 hou.hipFile.clear(suppress_save_prompt=True)
 os.makedirs(OTLS, exist_ok=True)
@@ -1123,7 +1196,7 @@ out = sub.node("output0") or sub.createNode("output", "output0")
 out.setInput(0, over)
 sub.layoutChildren()
 
-node = sub.createDigitalAsset(name="metropolaris::city::1.37", hda_file_name=HDA, description="Metropolaris",
+node = sub.createDigitalAsset(name="metropolaris::city::1.38", hda_file_name=HDA, description="Metropolaris",
                               min_num_inputs=0, max_num_inputs=1, ignore_external_references=True, create_backup=False)
 d = node.type().definition()
 d.setParmTemplateGroup(ptg)
@@ -1164,7 +1237,11 @@ hook = ("try:\n    t = kwargs['node'].type() if 'node' in kwargs else kwargs['ty
         "except Exception as error:\n    print('Metropolaris: the hero rows of %s were not converted (%s)' % (kwargs['node'].path(), error))\n")
 for s in ("OnCreated", "OnLoaded"):
     d.addSection(s, hook + ("try:  # 1.27: a new city shows blocking until Deploy (Place Tagged Assets is retired)\n"
-                            "    kwargs['node'].parm('tags_on').set(0)\nexcept Exception:\n    pass\n" if s == "OnCreated" else ""))
+                            "    kwargs['node'].parm('tags_on').set(0)\nexcept Exception:\n    pass\n"
+                            "try:  # 1.38: a collapsible's default is not kept in the asset, so a new city opens Plan & Layout here\n"
+                            "    kwargs['node'].parm('s_plan').set(1)\nexcept Exception:\n    pass\n"
+                            "try:  # 1.38: the Master Park starts with one tree layer\n"
+                            "    kwargs['node'].parm('ml_count').set(1)\nexcept Exception:\n    pass\n" if s == "OnCreated" else ""))
     d.setExtraFileOption(s + "/IsPython", True)
 with open(ROOT + "/src/city_state.py", encoding="utf-8") as fh, open(ROOT + "/src/hud_overlay.py", encoding="utf-8") as fo:
     # 1.14 Interactive Mode: the viewer state (Enter in the viewport); 1.35 the Qt HUD overlay rides along in the same module

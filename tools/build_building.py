@@ -1,4 +1,4 @@
-"""Build otls/metropolaris_building_1.37.hda: a SOP asset that generates a detailed building from native SOP nodes
+"""Build otls/metropolaris_building_1.38.hda: a SOP asset that generates a detailed building from native SOP nodes
 (Grid, PolyExtrude, Box, Tube, Name, Merge, Switch, Copy to Points, Match Size, one layout wrangle), plus an internal
 LOP network (SOP Import, Material Library, Configure Layer, USD ROP) that exports it as a Metropolaris library model.
 Run with hython:
@@ -14,7 +14,7 @@ import hou
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))).replace("\\", "/")
 # METROPOLARIS_OTLS_DIR builds into another folder (e.g. otls/h20.5 with an older Houdini) and skips the demo files
 OTLS = os.environ.get("METROPOLARIS_OTLS_DIR", "").replace("\\", "/") or ROOT + "/otls"
-HDA = OTLS + "/metropolaris_building_1.37.hda"
+HDA = OTLS + "/metropolaris_building_1.38.hda"
 H = hou.exprLanguage.Hscript
 
 
@@ -251,7 +251,7 @@ ptg = hou.ParmTemplateGroup((
                                        "(fast-forward only), reload and install new HDA files. Then offers to move this scene's "
                                        "Metropolaris nodes to the newest version. Asks first.")),
 ))
-node = sub.createDigitalAsset(name="metropolaris::building::1.37", hda_file_name=HDA, description="Metropolaris Building",
+node = sub.createDigitalAsset(name="metropolaris::building::1.38", hda_file_name=HDA, description="Metropolaris Building",
                               min_num_inputs=0, max_num_inputs=0, ignore_external_references=True, create_backup=False)
 d = node.type().definition()
 d.setParmTemplateGroup(ptg)
