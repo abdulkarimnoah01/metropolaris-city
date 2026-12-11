@@ -34,13 +34,20 @@ The Battery to 120th Street, from OpenStreetMap, built with the city HDA and nat
 
 ## What is inside
 
-- **Metropolaris City** (`metropolaris::city::1.38`, Solaris LOP): a tiled USD city from a street pattern, drawn curves, a
+- **Metropolaris City** (`metropolaris::city::1.39`, Solaris LOP): a tiled USD city from a street pattern, drawn curves, a
   GeoJSON file or a Blueprint. Terrain, zoning, parcels, buildings, street dressing, utilities, lookdev, atmosphere, camera
   culling and level of detail, versioned publishes.
-- **Metropolaris Building** (`metropolaris::building::1.38`, SOP): a detailed building from native SOP nodes and one VEX
+- **Metropolaris Building** (`metropolaris::building::1.39`, SOP): a detailed building from native SOP nodes and one VEX
   wrangle, exported as a USD model for the city's Asset Library.
 
-Highlights of the current version (1.38):
+Highlights of the current version (1.39):
+
+- **Key Zones**: a place you dress at high detail. Pick the area (polygon, freehand, exclusion holes, paint masks), give it layers of Library assets
+  or flat decals (paint, stains, cracks) on a target surface (sidewalk, road, curb, facade, rooftop, entrance, terrain, intersection, railway) in a
+  mode (scatter, surface, brush, mask, line); zones overlap by Add, Replace or Exclude and a higher Priority wins. Save Zone, templates and camera rules.
+- **Section HUDs**: a switch (Plan / Layout, Key Zones, Vegetation, Atmosphere) sits on top of the viewport in every tool. Key Zones and Vegetation
+  have their own tool bar, inspector and asset picker (Library or the Solaris Asset Gallery); Atmosphere shows the Emitter tool for now. The Plan rail no
+  longer lists Emitter, Vegetation and Key Zone (keys D, G and K still work).
 
 - **Park groups**: select parks (in the list or with Shift+click in the viewport), press Scatter Selected and they become a named group with its own
   scatter layers; only grouped parks scatter. Remove a group on its own, Promote To Template and Apply Template copy a group to other parks, and

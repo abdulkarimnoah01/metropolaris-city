@@ -7,7 +7,7 @@
 # through to the viewport. CityState owns one while the state runs (and falls back to the native HUD without Qt or a drawable).
 ICONS = {"inspect": "\u25ce", "zone": "\u25a6", "district": "\u25a3", "density": "\u2237", "road": "\u2550", "height": "\u25b2",
          "edit": "\u2302", "override": "\u270e", "stamp": "\u25a9", "lock": "\u26bf", "demolish": "\u2716", "regen": "\u21bb",
-         "emitter": "\u2601", "rail": "\u2261", "veg": "\u2618"}
+         "emitter": "\u2601", "rail": "\u2261", "veg": "\u2618", "kz": "\u2b1a"}
 ACCENT = "#ff8a1f"
 HUD_CSS = """
 QFrame#hud { background-color: rgba(20, 22, 27, 215); border: 1px solid rgba(255, 255, 255, 40); border-radius: 6px; }
@@ -74,7 +74,7 @@ if QtCore is not None:
             lay.setContentsMargins(5, 5, 5, 5)
             lay.setSpacing(1)
             self.buttons = {}
-            for mode in RAIL:
+            for mode in PLAN_RAIL:
                 button = QW.QPushButton(self.rail)
                 button.setObjectName("tool")
                 button.setFocusPolicy(QtCore.Qt.NoFocus)  # keys stay with the viewport
@@ -123,7 +123,7 @@ if QtCore is not None:
             bl.setContentsMargins(8, 4, 8, 4)
             bl.setSpacing(10)
             self.chips = {}
-            for mode in RAIL:
+            for mode in PLAN_RAIL:
                 chip = QW.QLabel("<b>%s</b> %s" % (KEYS[mode].upper(), RAIL_LABELS[mode]))
                 chip.setTextFormat(QtCore.Qt.RichText)
                 bl.addWidget(chip)

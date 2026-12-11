@@ -1,4 +1,4 @@
-"""Build otls/metropolaris_city_1.38.hda from src/, plus the demo HIP and published USD. Run with hython.
+"""Build otls/metropolaris_city_1.39.hda from src/, plus the demo HIP and published USD. Run with hython.
 
     hython tools/build_metropolaris.py
 """
@@ -17,8 +17,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))).replace("\\",
 # otls/ beside the HIP: Houdini scans $HIP/otls on load, so the project folder can move
 # METROPOLARIS_OTLS_DIR builds into another folder (e.g. otls/h20.5 with an older Houdini) and skips the demo files
 OTLS = os.environ.get("METROPOLARIS_OTLS_DIR", "").replace("\\", "/") or ROOT + "/otls"
-HDA = OTLS + "/metropolaris_city_1.38.hda"
-ATMO_LAYER = "metropolaris::atmolayer::1.38"  # stored in HDA beside the city
+HDA = OTLS + "/metropolaris_city_1.39.hda"
+ATMO_LAYER = "metropolaris::atmolayer::1.39"  # stored in HDA beside the city
 HIP = ROOT + "/metropolaris_demo_v003.hip"
 PY = hou.scriptLanguage.Python
 
@@ -176,6 +176,137 @@ def _vegetation():
     return (areas, plantings, templates, master, lawn, tool)
 
 
+KZ_HELP = dict(
+    name="The layer's name (its instancer: Dressing/KeyZones/<zone>/<name>). No colon.",
+    on="Off: the layer places nothing.", kind="Asset: Library models or the built-in stand-in. Decal: a flat picture (paint, stains, cracks) laid on the ground.",
+    target="The surface the layer dresses: the sidewalk or road of the streets inside the zone, the curb, building facades or rooftops, entrances, intersections, "
+           "railway beds, or open terrain. A decal lies on a flat one.",
+    mode="Procedural: even scatter over the surface. Surface: along the surface, on its faces. Brush: only where you painted. Mask: procedural, "
+         "thinned by what you painted. Line: along the edge of the surface (a facade's base, a curb).",
+    assets="What to place: Library model names, type:<target> (the Key Zone assets the Library has for that target), kind:<bin, bench, tree ...> "
+           "(Street Dressing), separated by spaces or commas. Empty: the built-in stand-in.",
+    density="Items per 100 m2 before spacing and noise thin them (0 with Count set). A higher density only adds items: the ones there stay.",
+    count="Place this many (0: by Density). Capped by Budget.", spacing="Metres. No two items of this layer closer.",
+    clump="0: even. 1: items in groups with gaps between.", clump_size="Metres. The size of the groups and gaps.",
+    jitter="How far an item strays from its grid spot (share of the spacing).", smin="Smallest scale (1 = the asset's own size).",
+    smax="Largest scale.", yaw="Degrees. The random turn (360: any turn, 0: all aligned).", tilt="Degrees. A random lean.",
+    offset="Metres. Slide the line or the surface points along their normal (a line of items stands off the wall).",
+    align="Turn items to face along the surface or the street.", slope="Degrees. No item on ground steeper than this.",
+    hmin="Metres. No item below this height.", hmax="Metres. No item above this height.",
+    noise="0: no noise. 1: patches of the noise thin the layer out.", noise_size="Metres. The size of the noise patches.",
+    footprint="Metres. Layers of lower priority keep this far from this layer's items.", priority="Higher layers keep their items where layers clash.",
+    seed="Another seed: another layout of this layer.", budget="The most items this layer can make (a safety stop).",
+    decal="A decal set: a folder of maps (Quixel layout: albedo, opacity, roughness, normal), or a name inside the Decal Folder.",
+    decal_size="Metres across one decal (decal layers).", solo="Show only the soloed layers of the zone.",
+    lock="Regenerate and templates leave this layer as it is.")
+KZ_LABEL = dict(smin="Scale Min", smax="Scale Max", noise_size="Noise Size", clump_size="Clump Size", hmin="Height Min", hmax="Height Max",
+                decal_size="Decal Size", yaw="Random Turn", tilt="Random Tilt", footprint="Footprint")
+KZ_MENUS = dict(kind=m.KZ_KINDS, target=m.KZ_TARGETS, mode=m.KZ_MODES)
+
+
+def _kz_layer_parm(k):
+    d, lbl = m.KZ_LAYER[k], KZ_LABEL.get(k, k.replace("_", " ").title())
+    name = "kzl_%s#_#" % k
+    if k in KZ_MENUS:
+        return menu(name, lbl, KZ_MENUS[k], tuple(x.title() for x in KZ_MENUS[k]), KZ_HELP[k], d=KZ_MENUS[k].index(d))
+    if isinstance(d, bool):
+        return hou.ToggleParmTemplate(name, lbl, default_value=d, help=KZ_HELP[k])
+    if isinstance(d, str):
+        return txt(name, lbl, d, KZ_HELP[k])
+    lo, hi = m.KZ_RANGE[k]
+    t = (num if k in ("count", "seed", "budget", "priority") else flt)(name, lbl, d, lo, hi, KZ_HELP[k])
+    t.setMinIsStrict(True)  # a typed value outside the range is refused, not cooked
+    t.setMaxIsStrict(True)
+    return t
+
+
+def _keyzones():
+    """1.39 Key Zones: the zones (a multiparm, each with its layers), Master, Save, Templates, Rules. The tool's own settings are
+    the Interactive tab's (ia_kz_*)."""
+    def btn(name, label, call, h, join=True):
+        return hou.ButtonParmTemplate(name, label, script_callback="hou.phm().veg_say(hou.phm().%s)" % call, script_callback_language=PY,
+                                      help=h, join_with_next=join)
+    layer = tuple(_kz_layer_parm(k) for k in m.KZ_LAYER)
+    zone = (hidden(txt("kz_id#", "Id", "", "The zone's stable id (KZ_001 ...): its boundary, masks and hand edits follow it.")),
+            txt("kz_name#", "Name", "", "The zone's name."),
+            menu("kz_type#", "Type", tuple(m.KZ_TYPES), tuple(x.replace("_", " ").title() for x in m.KZ_TYPES),
+                 "What the zone is for. Add Zone starts it with that type's layers; changing this later changes nothing."),
+            hou.ToggleParmTemplate("kz_on#", "On", default_value=True, help="Off: the zone's dressing is gone from the city (its boundary and edits stay)."),
+            menu("kz_detail#", "Detail", tuple(m.KZ_DETAIL), ("City", "Mid", "Hero"),
+                 "Hero: full count and the Library Detail you set, 4K decal maps. Mid: 60% of the count. City: a quarter of the count, "
+                 "bounding boxes, 1K decals (far zones of a wide shot).", d=2),
+            menu("kz_overlap#", "Overlap", m.KZ_OVERLAP, ("Add", "Replace", "Exclude"),
+                 "Add: the zone's items come on top of the city's. Replace: the city's items of the layers' targets inside the zone are taken out. "
+                 "Exclude: all of the city's assets inside it are taken out. Both also clear zones of a lower priority."),
+            num("kz_priority#", "Priority", 0, -100, 100, "Higher zones win where zones overlap."),
+            flt("kz_falloff#", "Falloff", 1.0, 0, 100, "Metres. Inside the border the items thin out over this distance."),
+            hou.ToggleParmTemplate("kz_saved#", "Saved", default_value=False,
+                                   help="Load the dressing from the Key Zone cache (Save Zone writes it) instead of scattering. "
+                                        "The zone says when the layers or the city changed since."),
+            hou.ToggleParmTemplate("kz_lock#", "Locked", default_value=False, help="Rules and templates leave this zone alone."),
+            btn("kz_save#", "Save Zone", "kz_zone_save(kwargs['node'], kwargs['parm'])", "Write the dressed layers to the cache and turn Saved on."),
+            btn("kz_regen#", "Regenerate", "kz_zone_regen(kwargs['node'], kwargs['parm'])", "Another seed on every layer that is not Locked (a Locked zone stays). Stamps and pins stay; erased or moved items follow the new instance ids."),
+            btn("kz_dup#", "Duplicate", "kz_zone_duplicate(kwargs['node'], kwargs['parm'])", "A new zone with these settings and layers (draw its boundary)."),
+            btn("kz_remove#", "Remove Zone", "kz_zone_remove(kwargs['node'], kwargs['parm'])", "Delete the zone, its boundary, masks and hand edits.", False),
+            btn("kz_pl#", "Promote Layer To Template", "kz_template_promote_button(kwargs['node'], kwargs['parm'], 'layer')",
+                "Save the layer chosen in the Key Zone tool (Interactive tab) as a template file."),
+            btn("kz_pz#", "Promote Zone To Template", "kz_template_promote_button(kwargs['node'], kwargs['parm'], 'zone')",
+                "Save the zone's settings and layers as a template file: other zones and camera Rules dress with it.", False),
+            btn("kz_ap#", "Apply Template", "kz_template_apply_button(kwargs['node'], kwargs['parm'])",
+                "Dress this zone with the Template chosen under Templates, as an independent copy."),
+            btn("kz_pv#", "Preview Template", "kz_template_apply_button(kwargs['node'], kwargs['parm'], True)",
+                "Say what the zone would have after Apply Template, without changing it.", False),
+            hou.FolderParmTemplate("kzl_count#", "Layers", folder_type=hou.folderType.MultiparmBlock, parm_templates=layer))
+    zones = group("g_kz_zones", "Zones",
+                  hide_label(hou.LabelParmTemplate("kz_label", "", column_labels=("Draw a zone with the Key Zone tool (K): Interactive tab.",))),
+                  txt("kz_sel", "Zone", "", "The zone the Key Zone tool edits.", item_generator_script="hou.phm().kz_zone_menu(kwargs['node'])",
+                      item_generator_script_language=PY, menu_type=hou.menuType.Normal),
+                  hou.ButtonParmTemplate("kz_add", "Add Zone", script_callback_language=PY, help="A new zone with the layers of the preset chosen in "
+                                         "the Key Zone tool (Interactive tab); then draw its boundary.",
+                                         script_callback="hou.phm().veg_say('%s added' % hou.phm().kz_zone_add(kwargs['node'], kwargs['node'].parm('ia_kz_preset').evalAsString()))"),
+                  hou.FolderParmTemplate("kzones", "Key Zones", folder_type=hou.folderType.MultiparmBlock, parm_templates=zone))
+    master = group("g_kz_master", "Master",
+                   hou.ToggleParmTemplate("kz_master_on", "Master On", default_value=False,
+                                          help="Every zone takes these values unless it has its own (Inherited / Local / Locked)."),
+                   flt("km_density", "Density", 1.0, 0, 5, "Multiplies every layer's density."),
+                   flt("km_scale", "Scale", 1.0, .1, 5, "Multiplies every layer's scale."),
+                   num("km_seed", "Seed", 0, 0, 9999, "Added to every layer's seed."), collapsed=True)
+    cache = group("g_kz_files", "Files",
+                  txt("kz_cache_dir", "Cache Folder", "$HIP/cache/keyzones", "Where Save Zone writes the dressed layers.",
+                      string_type=hou.stringParmType.FileReference, file_type=hou.fileType.Directory),
+                  txt("kz_decal_dir", "Decal Folder", "", "The folder of decal sets (one folder of maps each): a decal layer's Decal name is looked up here.",
+                      string_type=hou.stringParmType.FileReference, file_type=hou.fileType.Directory), collapsed=True)
+    tpls = group("g_kz_templates", "Templates",
+                 txt("kz_tpl_dir", "Folder", "$HIP/templates/keyzones", "Where Promote To Template saves its .json files (name_v001.json ...).",
+                     string_type=hou.stringParmType.FileReference, file_type=hou.fileType.Directory),
+                 txt("kz_tpl", "Template", "", "The template Apply Template and Preview Template use.",
+                     item_generator_script="hou.phm().kz_template_menu(kwargs['node'])", item_generator_script_language=PY,
+                     menu_type=hou.menuType.Normal), collapsed=True)
+    rules = group("g_kz_rules", "Rules",
+                  hou.ButtonParmTemplate("kz_rules_go", "Apply Rules", script_callback_language=PY, script_callback="hou.phm().veg_say(hou.phm().kz_rules_button(kwargs['node']))",
+                                         help="Run the rules: a template dresses the ground each Site camera sees (a zone made for it), or every zone of a type."),
+                  hou.FolderParmTemplate("kz_rules", "Rules", folder_type=hou.folderType.MultiparmBlock, parm_templates=(
+                      txt("kzr_scope#", "Scope", "all", "Which cameras or zones: every Site camera, one camera, or one zone type.",
+                          item_generator_script="hou.phm().kz_rule_scope_menu(kwargs['node'])", item_generator_script_language=PY, menu_type=hou.menuType.Normal),
+                      txt("kzr_template#", "Template", "", "The template file the rule applies.", item_generator_script="hou.phm().kz_template_menu(kwargs['node'])",
+                          item_generator_script_language=PY, menu_type=hou.menuType.Normal),
+                      menu("kzr_mode#", "Mode", ("update", "create"), ("Create Or Update", "Create Only"),
+                           "Create Or Update refreshes the camera's zone when it has one; Create Only leaves an existing zone alone."))), collapsed=True)
+    tool = (hide_label(hou.LabelParmTemplate("ia_kz_label", "", column_labels=("Key Zone (K): click a zone to select it, draw a boundary, paint a layer, stamp or erase items.",))),
+            menu("ia_kz_tool", "Key Zone Tool", ("select", "polygon", "freehand", "exclude", "paint", "stamp", "erase"),
+                 ("Select Zone", "Polygon Boundary", "Freehand Boundary", "Exclusion Hole", "Paint Mask", "Stamp Item", "Erase Item"),
+                 "Select: click inside a zone. Polygon: click the corners, Enter closes. Freehand: drag around the area. Exclusion: the same, "
+                 "cuts a hole. Paint: brush the layer's mask (Ctrl erases). Stamp: add one item. Erase: remove the item you click."),
+            menu("ia_kz_preset", "New Zone Type", tuple(m.KZ_TYPES), tuple(x.replace("_", " ").title() for x in m.KZ_TYPES),
+                 "The layers a new zone (Add Zone, or a boundary drawn with no zone selected) starts with."),
+            txt("ia_kz_layer", "Layer", "", "The layer Paint, Stamp and Erase work on.", item_generator_script="hou.phm().kz_layer_menu(kwargs['node'])",
+                item_generator_script_language=PY, menu_type=hou.menuType.Normal),
+            flt("ia_kz_radius", "Brush Radius", 8.0, .5, 100, "Metres (Paint Mask; the [ and ] keys)."),
+            flt("ia_kz_weight", "Brush Weight", 1.0, .05, 1, "How strongly Paint Mask marks the cells."),
+            flt("ia_kz_rot", "Stamp Turn", 0.0, 0, 360, "Degrees (Stamp Item)."))
+    return (zones, master, cache, tpls, rules, tool)
+
+
 def hide_label(t):  # a label parm with an empty label shows its name: hide the label column
     t.hideLabel(True)
     return t
@@ -198,7 +329,8 @@ _ia_info.setDefaultExpression(("hou.pwd().hdaModule().authored_info(hou.pwd())",
 _ia_info.setDefaultExpressionLanguage((PY,))
 _ia_info.setConditional(hou.parmCondType.DisableWhen, "{ tile_size >= 0 }")  # always: read only
 m_IA_MODES = ("inspect", "zone", "height", "demolish", "lock", "road", "density", "district", "regen", "stamp",
-              "override", "edit", "emitter", "rail", "veg")  # src/city_state.py MODES without RETIRED (1.26: style, sculpt)
+              "override", "edit", "emitter", "rail", "veg", "kz")  # src/city_state.py MODES without RETIRED (1.26: style, sculpt); 1.39 kz last
+KZ = _keyzones()  # 1.39 Key Zones: (zones, master, files, templates, rules, the Interactive tab's tool settings)
 ED_APPLY = "hou.phm().edit_apply(kwargs['node'])"  # 1.26 Edit Building: a field changed
 _rules_loaded = txt("rules_loaded", "Loaded", "", "Read only. The preset or rules file applied last, and its version.")
 _rules_loaded.setConditional(hou.parmCondType.DisableWhen, "{ tile_size >= 0 }")  # always: read only
@@ -889,7 +1021,7 @@ TABS = (  # 1.38: the tabs in build order; the three sections below sort them (V
            hide_label(hou.LabelParmTemplate("ia_label", "", column_labels=("Press Enter in the viewport; the HUD lists the keys.",))),
            menu("ia_mode", "Tool", m_IA_MODES, ("Inspect", "Zone Paint", "Height Paint", "Demolish", "Lock", "Road Draw",
                                                 "Density Paint", "District Paint", "Regional Regenerate", "Building Stamp",
-                                                "Override", "Edit Building", "Emitter", "Railway", "Vegetation"),
+                                                "Override", "Edit Building", "Emitter", "Railway", "Vegetation", "Key Zone"),
                 "The tool of the viewport Interactive Mode (the HUD lists the keys, Q W E R T Y U I O P A S D F in its order, while it is active)."),
            hide_unless(flt("ia_radius", "Brush Radius", 40, 1, 500, "Radius in metres of the Zone, Height, Density and Regenerate "
                            "brushes (Shift + mousewheel)."),
@@ -940,6 +1072,7 @@ TABS = (  # 1.38: the tabs in build order; the three sections below sort them (V
            hide_when(flt("ia_shore_beach", "Beach", 30, 0, 200, "Metres of sand on the land side of a shore."),
                      "{ ia_mode != road } { ia_road_type != shore }"),
            hide_unless(group("g_veg", "Vegetation", _vegetation()[-1]), "veg"),  # 1.37
+           hide_unless(group("g_kz", "Key Zone", *KZ[-1]), "kz"),  # 1.39
            hide_unless(group("g_inspect", "Inspect",  # 1.37: the full card of the building or asset clicked last
                              txt("ia_inspect", "Details", "", "Read only. Everything the city knows about the building, street asset "
                                  "or plant you clicked with Inspect: district, Library category and type, the asset and its Library "
@@ -1088,6 +1221,7 @@ def section(label, name, *parms, open_=False):
 SEC_LOOK = ("Lookdev", "Atmosphere")  # the tabs of the Lookdev & Atmosphere section; every other tab is in Plan & Layout
 ptg = hou.ParmTemplateGroup((
     section("Plan & Layout", "s_plan", *[t for t in TABS if t.label() not in SEC_LOOK]),
+    section("Key Zones", "s_keyzones", *KZ[:-1]),  # 1.39 high-detail dressing zones, before Vegetation
     section("Vegetation & Parks", "s_vegetation", *_vegetation()[:-1]),  # 1.37 the Vegetation tab, 1.38 a section of its own
     section("Lookdev & Atmosphere", "s_look", *[t for t in TABS if t.label() in SEC_LOOK])))
 
@@ -1196,7 +1330,7 @@ out = sub.node("output0") or sub.createNode("output", "output0")
 out.setInput(0, over)
 sub.layoutChildren()
 
-node = sub.createDigitalAsset(name="metropolaris::city::1.38", hda_file_name=HDA, description="Metropolaris",
+node = sub.createDigitalAsset(name="metropolaris::city::1.39", hda_file_name=HDA, description="Metropolaris",
                               min_num_inputs=0, max_num_inputs=1, ignore_external_references=True, create_backup=False)
 d = node.type().definition()
 d.setParmTemplateGroup(ptg)
@@ -1243,9 +1377,10 @@ for s in ("OnCreated", "OnLoaded"):
                             "try:  # 1.38: the Master Park starts with one tree layer\n"
                             "    kwargs['node'].parm('ml_count').set(1)\nexcept Exception:\n    pass\n" if s == "OnCreated" else ""))
     d.setExtraFileOption(s + "/IsPython", True)
-with open(ROOT + "/src/city_state.py", encoding="utf-8") as fh, open(ROOT + "/src/hud_overlay.py", encoding="utf-8") as fo:
-    # 1.14 Interactive Mode: the viewer state (Enter in the viewport); 1.35 the Qt HUD overlay rides along in the same module
-    d.addSection("ViewerStateModule", fh.read() + "\n" + fo.read())
+with open(ROOT + "/src/city_state.py", encoding="utf-8") as fh, open(ROOT + "/src/hud_overlay.py", encoding="utf-8") as fo, \
+        open(ROOT + "/src/section_huds.py", encoding="utf-8") as fs, open(ROOT + "/src/section_hud_overlay.py", encoding="utf-8") as fq:
+    # 1.14 Interactive Mode: the viewer state (Enter in the viewport); 1.35 the Qt HUD overlay and 1.39 the section HUDs ride along in the same module
+    d.addSection("ViewerStateModule", fh.read() + "\n" + fo.read() + "\n" + fs.read() + "\n" + fq.read())
 # one state name per version: Houdini keeps the first state registered under a name, so a scene with 1.14 and 1.15
 # nodes would run the 1.14 code on both (1.14 itself, frozen, uses "metropolaris_city")
 STATE = "metropolaris_city_" + node.type().name().rsplit("::", 1)[1].replace(".", "_")

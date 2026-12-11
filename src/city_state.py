@@ -30,6 +30,7 @@ import hou
 import numpy as np
 import os
 import random
+import time
 import traceback
 
 try:
@@ -43,20 +44,23 @@ except ImportError:
 STATE_NAME = "metropolaris_city"  # replaced by the HDA's DefaultState (one name per version) in createViewerStateTemplate
 STRICT = False  # the tests set it: errors are raised instead of shown in the viewer
 MODES = ("inspect", "zone", "height", "demolish", "lock", "road", "density", "district", "regen", "stamp", "style",
-         "override", "sculpt", "edit", "emitter", "rail", "veg")  # append only; 1.37 rail: the Railway tool; veg: Vegetation
+         "override", "sculpt", "edit", "emitter", "rail", "veg", "kz")  # append only; 1.37 rail: the Railway tool; veg: Vegetation; 1.39 kz: Key Zone
 RETIRED = ("style", "sculpt")  # 1.26: off the tool menu and keys; kept in MODES so the code paths and old data stay valid
 LIVE = tuple(md for md in MODES if md not in RETIRED)  # the tools of the menu, the keys and the HUD
 LABELS = {"inspect": "Inspect", "zone": "Zone Paint", "height": "Height Paint", "demolish": "Demolish", "lock": "Lock",
           "road": "Road Draw", "density": "Density Paint", "district": "District Paint", "regen": "Regional Regenerate",
           "stamp": "Building Stamp", "style": "Architecture Paint", "override": "Override", "sculpt": "Terrain Sculpt",
-          "edit": "Edit Building", "emitter": "Emitter", "rail": "Railway", "veg": "Vegetation"}
+          "edit": "Edit Building", "emitter": "Emitter", "rail": "Railway", "veg": "Vegetation", "kz": "Key Zone"}
 # 1.35: the tools in the order of the HUD's rail, and the keys that follow it along the keyboard: Q W E R T Y U I O P A S D
 RAIL = ("inspect", "zone", "district", "density", "road", "height", "edit", "override", "stamp", "lock", "demolish", "regen", "emitter", "rail",
-        "veg")
+        "veg", "kz")
 RAIL_LABELS = {"inspect": "Inspect", "zone": "Zoning", "district": "Districts", "density": "Density", "road": "Road", "height": "Height",
                 "edit": "Building", "override": "Override", "stamp": "Stamp", "lock": "Lock", "demolish": "Demolish",
-                "regen": "Regenerate", "emitter": "Emitter", "rail": "Railway", "veg": "Vegetation"}
-KEYS = dict(zip(RAIL, "qwertyuiopasdfg"))  # retired tools (style, sculpt) have no key
+                "regen": "Regenerate", "emitter": "Emitter", "rail": "Railway", "veg": "Vegetation", "kz": "Key Zone"}
+KEYS = dict(zip(RAIL, "qwertyuiopasdfgk"))  # retired tools (style, sculpt) have no key
+# 1.39: Emitter (Atmosphere), Vegetation and Key Zone belong to their own section HUD (its switch on top); the Plan HUD lists the rest. They keep their keys.
+SECTION_MODES = ("emitter", "veg", "kz")
+PLAN_RAIL = tuple(md for md in RAIL if md not in SECTION_MODES)
 EDIT_KEYS = ("zones", "districts", "density", "height", "styles", "reseed", "ground", "stamps", "overrides", "demolished", "locked",
              "roads", "roads_removed", "edit", "removed")  # the authored lists the HUD's edit counter adds up
 HOVER_MODES = ("inspect", "edit", "override", "lock", "demolish")  # the tools whose card shows the building under the mouse
@@ -96,10 +100,13 @@ HINTS = {"inspect": [("Building details in the HUD", "hover"), ("Select the buil
                   ("Finish the line (Points, Bezier)", "Enter"), ("Remove the last point", "Backspace"),
                   ("Snap the angle to 15 degrees", "Shift"), ("Delete the railway under the mouse", "Ctrl LMB"),
                   ("Bed width, line mode, Grid Snap", "Interactive tab")],
-         "veg": [("Give a green area the Planting (drag: every area touched)", "LMB click or drag"),
-                 ("Draw a new green area on empty ground", "LMB drag"), ("Take the area's own Planting off", "Ctrl LMB"),
-                 ("Choose the Planting", "1 - 9"),
-                 ("Select parks for Park Areas / Solo (drag: every park touched; Ctrl takes off; empty ground clears)", "Shift LMB")]}
+         "veg": [("Pick green areas (drag: every area touched; Shift adds, Ctrl takes off, empty ground clears)", "LMB"),
+                 ("Draw a new green area (Draw Area tool)", "LMB drag"), ("Scatter the picked areas: Scatter Selected on the tool bar", "HUD"),
+                 ("Without the HUD: give an area the Planting (Ctrl takes it off), draw on empty ground, choose the Planting", "LMB / 1 - 9")],
+         "kz": [("Select Zone: click inside it. Polygon / Exclusion: click corners (Ctrl takes the last back), Enter closes; or drag a freehand ring", "LMB"),
+                ("Freehand: drag around the area (Shift adds a second ring to the zone)", "LMB drag"),
+                ("Paint Mask: brush the layer (Ctrl erases)", "LMB drag"), ("Stamp Item / Erase Item on the layer", "LMB click"),
+                ("Choose the tool", "1 - 7"), ("Brush radius", "[ ]"), ("Close the ring / take the last point back / cancel", "Enter / Backspace / Esc")]}
 EMITTER_PICK = 8.0  # 1.28 Emitter: a click this close (m) to an emitter selects it
 EMITTER_COLORS = {"smoke": (.55, .5, .45, 1.0), "steam": (.9, .95, 1.0, 1.0), "fog": (.4, .8, 1.0, 1.0)}
 RING = 48
@@ -303,6 +310,8 @@ def hud_template(mode, icon="MISC_paint"):
         rows.append({"id": "v_edit", "label": "Edit"})
     if mode == "emitter":
         rows.append({"id": "v_em", "label": "Emitter"})
+    if mode == "kz":
+        rows.append({"id": "v_kz", "label": "Key Zone"})
     rows += [{"id": "v_hover", "label": "Building"}, {"id": "v_data", "label": "Authored"}, {"type": "divider", "label": "Keys"}]
     # 1.20: no list of all 13 tools (the Mode row's key strip and the Tool menu name them), only the active tool's keys
     if mode in BRUSH:
@@ -318,7 +327,7 @@ def hud_model(mode, vals, node_name="", version="", edits=0):
               if r.get("id", "").startswith("v_") and r["id"] not in ("v_hover", "v_data")]
     if mode in HOVER_MODES:
         values.append(("Building", vals.get("v_hover", "-")))
-    rail = [{"mode": md, "label": RAIL_LABELS[md], "key": KEYS[md].upper(), "active": md == mode} for md in RAIL]
+    rail = [{"mode": md, "label": RAIL_LABELS[md], "key": KEYS[md].upper(), "active": md == mode} for md in PLAN_RAIL]
     return {"header": {"title": "METROPOLARIS", "node": node_name, "version": version, "tool": LABELS[mode]},
             "rail": rail, "bar": [(r["key"], r["label"]) for r in rail],
             "card": {"title": LABELS[mode], "hints": list(HINTS[mode]), "values": values,
@@ -362,6 +371,8 @@ class CityState(object):
         self.hud_mode = None
         self.hud_vals = None
         self.hud = None  # 1.35: the Qt HUD overlay (None: the native HUD)
+        self.shud, self.shud_on, self.shud_msg, self.picker = None, None, "", None  # 1.39 the section HUD, whether a section (not Plan) uses it, its last message, the asset picker
+        self.plan_mode, self.veg_tool, self.park_counts = "inspect", "pick", None  # the last Plan tool, the Vegetation tool (pick / draw), cached Park asset counts
         self.drawn_key = None
         self.last = None  # last ground point of the stroke
         self.road_pts = []  # Road Draw: the points placed so far, [(x, z)]
@@ -374,6 +385,7 @@ class CityState(object):
         self.snap_kind = None
         self.stamp_p = None  # Building Stamp: the last ground point, and the HUD line of the stamp under the mouse
         self.stamp_info = "-"
+        self.kz_pts, self.kz_free, self.kz_ctrl, self.kz_cells = [], None, False, {}  # 1.39 Key Zone: polygon corners, the freehand stroke, Ctrl at the press, painted cells
         self.msg = None  # a message for the prompt line, set after the HUD update
         self.sculpt_target = None  # Terrain Sculpt: the ground height where the stroke started (Flatten)
         self.models_key = self.models = None
@@ -396,6 +408,14 @@ class CityState(object):
         self.parks.setParams({"color1": hou.Vector4(YELLOW), "line_width": 3.5})
         self.phover = hou.GeometryDrawable(scene_viewer, G.Line, "metropolaris_parks_hover")
         self.phover.setParams({"color1": hou.Vector4(GREEN), "line_width": 2.0})
+        self.kzd = hou.GeometryDrawable(scene_viewer, G.Line, "metropolaris_kz_zones")  # 1.39 Key Zone: the zones, the selected one, the holes, the painted cells
+        self.kzd.setParams({"color1": hou.Vector4(GREEN), "line_width": 2.0})
+        self.kzs = hou.GeometryDrawable(scene_viewer, G.Line, "metropolaris_kz_selected")
+        self.kzs.setParams({"color1": hou.Vector4(YELLOW), "line_width": 3.5})
+        self.kzx = hou.GeometryDrawable(scene_viewer, G.Line, "metropolaris_kz_holes")
+        self.kzx.setParams({"color1": hou.Vector4(RED), "line_width": 2.0})
+        self.kzm = hou.GeometryDrawable(scene_viewer, G.Point, "metropolaris_kz_mask")
+        self.kzm.setParams({"color1": hou.Vector4(ORANGE), "radius": 3.0})
         self.ems = {}  # 1.28 Emitter: one point drawable per kind, and the selected one
         self.em_drag = self.em_drag_p = None
         self.cells = {}  # one point drawable per zone / height sign
@@ -455,10 +475,14 @@ class CityState(object):
         self.phover.show(False)
         if self.hud is not None:
             self.hud.show(False)
+        if self.shud is not None:
+            self.shud.show(False)
+            self.shud_on = None
 
     @guarded
     def onResume(self, kwargs):
         self.hud_mode = None
+        self.shud_on = None
         if self.hud is not None:
             self.hud.show(True)
         self._hud()
@@ -472,13 +496,19 @@ class CityState(object):
             drawable = hud_drawable(self.scene_viewer)
             if drawable is not None:
                 self.hud = HudOverlay(drawable, self._hud_pick)
+                self.shud, self.shud_on = SectionHud(drawable, self._section_action), None
+                self.shud.show(False)
                 self._legend_suppress(True)
+                self.scene_viewer.hudInfo(show=False)  # the Qt HUD replaces the native one (its leftover text sat under the new HUD)
         except Exception:
             if STRICT:
                 raise
             self.hud = None
 
     def _hud_close(self):
+        if self.shud is not None:
+            self.shud.close()
+            self.shud, self.shud_on, self.picker = None, None, None
         if self.hud is not None:
             self.hud.close()
             self.hud = None
@@ -501,9 +531,230 @@ class CityState(object):
         """A rail button was clicked: the same switch as the tool's key."""
         self._switch(mode)
 
+    # ----- 1.39 section HUDs: the model each section shows and what its clicks do
+    def _kz_zone(self):
+        """(1-based index, zone dict) of the selected Key Zone; ValueError when none is selected."""
+        zid = self.node.evalParm("kz_sel")
+        for i, z in enumerate(self._m().kzones_of(self.node), 1):
+            if z["id"] == zid:
+                return i, z
+        raise ValueError("select a zone first")
+
+    def _veg_state(self):
+        """The Vegetation HUD's inputs: (areas, picked ids, park groups, {picked id: its group id}). A picked id that is not a green area of the last build is dropped."""
+        n, m = self.node, self._m()
+        groups = m.plantings_of(n)
+        P = dict(plantings=groups + [g for g in (m.master_group(n),) if g])
+        A = self._authored()
+        areas = m.veg_area_rows(n)
+        known = {r[0] for r in areas}
+        sel = [i for i in n.evalParm("veg_sel").split() if i in known]
+        return areas, sel, groups, {i: m.planting_of(P, A, i) for i in sel}
+
+    def _veg_group(self):
+        """(1-based index, group dict) of the park group every picked area shares; ValueError when none is picked, they differ or one has no group."""
+        areas, sel, groups, group_of = self._veg_state()
+        ids = {group_of[i] for i in sel}
+        if not sel:
+            raise ValueError("pick a green area first")
+        if len(ids) != 1 or ids & {"", "master"}:
+            raise ValueError("pick areas of one park group (Scatter Selected makes a group of the picked areas)")
+        gi = next(k for k, g in enumerate(groups, 1) if g["id"] in ids)
+        return gi, groups[gi - 1]
+
+    def _park_counts(self):
+        """{Park type: how many Library assets} (read at most every 3 seconds; {} when the Library cannot be read)."""
+        if self.park_counts is None or time.time() - self.park_counts[0] > 3.0:
+            counts = {}
+            try:
+                lib = self._m().library_module()
+                for a in lib.load_library()["assets"]:
+                    where, typ = lib.asset_placement(a)
+                    if where == "park":
+                        counts[typ] = counts.get(typ, 0) + 1
+            except Exception:
+                pass
+            self.park_counts = (time.time(), counts)
+        return self.park_counts[1]
+
+    def _picker_items(self):
+        p, m = self.picker, self._m()
+        if p["section"] == "vegetation":
+            _, g = self._veg_group()
+            vtype = g["layers"][p["j"] - 1]["type"] if 0 < p["j"] <= len(g["layers"]) else "tree"
+            p["items"] = veg_picker_items(p["tab"], vtype, p["query"], p["category"], lib=m.library_module())
+            p["type"] = vtype
+            return
+        _, z = self._kz_zone()
+        target = z["layers"][p["j"] - 1]["target"] if 0 < p["j"] <= len(z["layers"]) else ""
+        p["items"] = kz_picker_items(p["tab"], target, p["query"], p["category"], lib=m.library_module())
+
+    def _picker_model(self, ctx, section, chips, empty):
+        """The picker as the overlay draws it; a picker opened for another zone, group or section is dropped."""
+        p = self.picker
+        if p is not None and (p["section"] != section or p["ctx"] != ctx):
+            p = self.picker = None
+        if p is None:
+            return None
+        return {"j": p["j"], "tab": p["tab"], "items": p["items"], "ticked": list(p["ticked"]), "query": p["query"], "category": p["category"],
+                "chips": chips, "empty": empty}
+
+    def _shud_model(self, sec):
+        n, m = self.node, self._m()
+        if sec == "plan":
+            return plan_hud_state()
+        if sec == "atmosphere":
+            model = atmo_hud_state(m.atmo_emitters(n), n.evalParm("ia_em_sel"))
+        elif sec == "vegetation":
+            areas, sel, groups, group_of = self._veg_state()
+            model = veg_hud_state(areas, sel, groups, group_of, bool(n.evalParm("veg_master_on")), self.veg_tool, self._park_counts())
+            g = (model["veg"] or {}).get("group")
+            vtype = next((L["type"] for L in (g or {}).get("layers", ()) if self.picker and L["j"] == self.picker["j"]), "tree")
+            model["picker"] = self._picker_model(g["id"] if g else None, "vegetation", (("Park", "Park %ss" % vtype), ("", "All")),
+                                                 "No Park %ss in the Library yet: tick assets under All or the Asset Gallery and press Use." % vtype)
+        else:
+            a = self._authored()
+            zid = n.evalParm("kz_sel")
+            model = kz_hud_state(m.kzones_of(n), zid, ((a.get("keyzones") or {}).get("bounds")) or {}, n.parm("ia_kz_tool").evalAsString())
+            model["picker"] = self._picker_model(zid, "keyzones", None, None)
+        if self.shud_msg:
+            model["status"] = self.shud_msg
+        return model
+
+    def _shud_refresh(self):
+        """The section switch shows in every tool; the Plan HUD in the Plan tools, the section HUD (tool bar, inspector, picker) in the others."""
+        if self.shud is None:
+            return
+        mode = self._mode()
+        sec = section_of(mode)
+        if sec == "plan":
+            self.plan_mode = mode
+        full = sec != "plan"
+        if full != bool(self.shud_on):
+            self.shud_on = full
+            if self.hud is not None:
+                self.hud.show(not full)
+        if not self.shud.shown:
+            self.shud.show(True)
+        self.shud.update(sec, self._shud_model(sec))
+
+    def _section_action(self, act, **kw):
+        """A click on the section HUD. A refused value (ValueError) shows its text in the status line; anything else is a bug and is raised in tests."""
+        try:
+            self.shud_msg = self._section_do(act, **kw) or ""
+        except ValueError as exc:
+            self.shud_msg = str(exc)
+        except Exception:
+            if STRICT:
+                raise
+            traceback.print_exc()
+            self.shud_msg = "that did not work (see the console)"
+        self._overlays(force=True)
+        self._hud()
+
+    def _section_do(self, act, **kw):
+        n, m = self.node, self._m()
+        sec = section_of(self._mode())
+        if act == "section":
+            if kw["section"] != sec:
+                self._switch(self.plan_mode if kw["section"] == "plan" else SECTION_MODE[kw["section"]])
+            return ""
+        if sec == "vegetation":
+            return self._veg_do(act, **kw)
+        if sec != "keyzones":
+            return ""
+        if act == "tool":
+            n.parm("ia_kz_tool").set(kw["tool"])
+            self.kz_pts, self.kz_free = [], None
+            return ""
+        if act == "add_zone":
+            n.parm("kz_sel").set(m.kz_zone_add(n, "custom"))
+            return "New zone: add a layer, then draw its boundary with Polygon or Freehand"
+        i, z = self._kz_zone()
+        if act == "zone_save":
+            return m.kz_zone_save(n, n.parm("kz_saved%d" % i))
+        if act == "zone_toggle":
+            key = kw["key"]
+            with hou.undos.group("Metropolaris Key Zone"):
+                n.parm("kz_%s%d" % (key, i)).set(0 if z[key] else 1)
+            return ""
+        if act == "layer_add":
+            self.shud.open_j = kz_layer_add(n, i)
+            return "layer added: choose Assets, Surface and Mode"
+        j = kw.get("j")
+        if act == "layer_remove":
+            return kz_layer_remove(n, i, j)
+        if act == "layer_toggle":
+            return kz_layer_set(n, i, j, kw["key"], not z["layers"][j - 1][kw["key"]])
+        if act == "target":
+            return kz_layer_target(n, i, j, kw["target"])
+        if act == "mode":
+            return kz_layer_mode(n, i, j, kw["mode"]) + ("" if kw["mode"] == "scatter" else ": now draw in the viewport")
+        if act == "settings_apply":
+            return kz_layer_set(n, i, j, kw["key"], kw["value"])
+        if act == "open_picker":
+            self.picker = {"section": "keyzones", "ctx": z["id"], "j": j, "tab": "library", "query": "", "category": "", "ticked": {}, "items": []}
+            self._picker_items()
+            return ""
+        return self._picker_do(act, lambda items: kz_pick_assets(n, i, self.picker["j"], items, lib=m.library_module()), **kw)
+
+    def _veg_do(self, act, **kw):
+        """The clicks of the Vegetation HUD: the tool bar (pick / draw, select all / none, Scatter Selected, Master Park), the park group's layers, the picker."""
+        n, m = self.node, self._m()
+        if act == "tool":
+            tool = kw["tool"]
+            if tool in ("pick", "draw"):
+                self.veg_tool = tool
+                return ""
+            if tool == "master":
+                with hou.undos.group("Metropolaris Master Park"):
+                    n.parm("veg_master_on").set(0 if n.evalParm("veg_master_on") else 1)
+                return "Master Park %s: the areas in no group are %sscattered" % (("on", "") if n.evalParm("veg_master_on") else ("off", "not "))
+            return m.veg_say(m.veg_area_button(n, tool))
+        gi, g = self._veg_group()
+        j = kw.get("j")
+        if act == "layer_add":
+            self.shud.open_j = veg_layer_add(n, gi)
+            return "layer added: choose Assets and Type"
+        if act == "layer_remove":
+            return veg_layer_remove(n, gi, j)
+        if act == "layer_toggle":
+            return veg_layer_set(n, gi, j, "on", 0 if g["layers"][j - 1]["on"] else 1)
+        if act == "veg_type":
+            return veg_layer_set(n, gi, j, "type", kw["type"])
+        if act == "settings_apply":
+            return veg_layer_set(n, gi, j, kw["key"], kw["value"])
+        if act == "open_picker":
+            self.picker = {"section": "vegetation", "ctx": g["id"], "j": j, "tab": "library", "query": "", "category": "Park", "ticked": {}, "items": []}
+            self._picker_items()
+            return ""
+        return self._picker_do(act, lambda items: veg_pick_assets(n, gi, self.picker["j"], items, lib=m.library_module()), **kw)
+
+    def _picker_do(self, act, apply, **kw):
+        """The picker's clicks, shared by every section: close, tab, search, category, tick, Use (`apply(items)` writes and returns the message)."""
+        p = self.picker
+        if p is None:
+            return ""
+        if act == "picker_close":
+            self.picker = None
+        elif act in ("picker_tab", "picker_query", "picker_category"):
+            p[{"picker_tab": "tab", "picker_query": "query", "picker_category": "category"}[act]] = list(kw.values())[0]
+            self._picker_items()
+        elif act == "picker_tick":
+            if kw["id"] in p["ticked"]:
+                del p["ticked"][kw["id"]]
+            else:
+                p["ticked"][kw["id"]] = next(it for it in p["items"] if it["id"] == kw["id"] and it["source"] == kw["source"])
+        elif act == "picker_apply":
+            msg = apply(list(p["ticked"].values()))
+            self.picker, self.park_counts = None, None
+            return msg
+        return ""
+
     def _switch(self, mode):
         self.node.parm("ia_mode").set(mode)
         self._road_clear()
+        self.kz_pts, self.kz_free = [], None
         self.ring.show(False)
         self.hbox.show(False)
         self._overlays(force=True)
@@ -513,7 +764,7 @@ class CityState(object):
     # ----- drawing
     def _drawables(self):
         return ([self.ring, self.hbox, self.sbox, self.locked, self.gone, self.ovr, self.marks, self.ghost, self.snapmark,
-                 self.linkroad, self.parks, self.phover] + list(self.cells.values()) + list(self.ems.values()))
+                 self.linkroad, self.parks, self.phover, self.kzd, self.kzs, self.kzx, self.kzm] + list(self.cells.values()) + list(self.ems.values()))
 
     def _park_rings(self, ids):
         """1.38: the rings of the green areas `ids` of the last build."""
@@ -561,11 +812,12 @@ class CityState(object):
         """Locked buildings (blue boxes), demolished footprints (red), and in the paint modes the painted cells."""
         ix, a, mode = self._index(), self._authored(), self._mode()
         key = (id(ix), ix and ix["serial"], self.node.evalParm("authored") if self.stroke is None else None, mode,
-               self.node.evalParm("veg_sel"))
+               self.node.evalParm("veg_sel"), self.node.evalParm("kz_sel"), self.node.evalParm("ia_kz_tool"), self.node.evalParm("ia_kz_layer"))
         if key == self.drawn_key and not force and self.stroke is None:
             return
         self.drawn_key = key
         self._parks_draw()
+        self._kz_draw(a)
         rows = [ix["row"][i] for i in a["locked"] if ix and i in ix["row"]]
         self.locked.setGeometry(boxes_geo(box_corners(ix, rows) if rows else np.zeros((0, 8, 3))))
         self.locked.show(bool(rows))
@@ -825,6 +1077,11 @@ class CityState(object):
             e = next((x for x in self._m().atmo_emitters(self.node) if x["id"] == i), None)
             vals["v_em"] = "%s  %s, strength %.2g" % (i, e["kind"], e["strength"]) if e else "new: %s, strength %.2g" % (
                 self.node.parm("ia_em_kind").evalAsString(), self.node.evalParm("ia_em_strength"))
+        if mode == "kz":
+            zid = self.node.evalParm("kz_sel")
+            z = next((z for z in self._m().kzones_of(self.node) if z["id"] == zid), None)
+            vals["v_kz"] = "%s | %s | layer %s" % ("%s %s" % (zid, z["name"]) if z else "no zone selected", self.node.parm("ia_kz_tool").evalAsString(),
+                                                   self.node.evalParm("ia_kz_layer") or "-")
         if mode == "edit":
             n = self.node
             i, e = n.evalParm("ia_ed_id"), a["edit"].get(n.evalParm("ia_ed_id"), {})
@@ -845,6 +1102,8 @@ class CityState(object):
             except Exception:
                 if STRICT:
                     raise
+        if self.hud is not None:
+            self._shud_refresh()
         warn = ""
         if mode in ("zone", "density", "district") and self.node.parm("zone_mode").evalAsString() == "off":
             warn = " Zoning is Off (Districts tab): this shows once it is Automatic or Painted."
@@ -1055,6 +1314,9 @@ class CityState(object):
             self.ring.show(False)
             self.hbox.show(False)
             return self._emitter_mouse(reason, dev, o, d, p, ix)
+        if mode == "kz":
+            self.hbox.show(False)
+            return self._kz_mouse(reason, dev, p)
         pix = self._edited(ix) if mode == "edit" else ix  # 1.26: edited buildings are picked where they stand
         self.hover, self.asset = self._demolish_pick(pix, o, d) if mode in ("demolish", "inspect") else (pick_lot(pix, o, d), None)
         ctrl, shift = dev.isCtrlKey(), dev.isShiftKey()
@@ -1147,7 +1409,10 @@ class CityState(object):
                 return
             area = m.green_area_at(p[0], p[2])
             if self.on is None:  # Shift picks parks for Park Areas / Solo; else plant or draw
-                self.on = ("pick", ctrl) if shift else ("draw", ctrl) if area is None and not ctrl else ("area", ctrl)
+                if self.shud_on:  # 1.39 the Vegetation HUD: a click picks (Shift adds, Ctrl takes off), the Draw Area tool draws
+                    self.on = ("draw", ctrl) if self.veg_tool == "draw" else ("pick", ctrl, not shift)
+                else:
+                    self.on = ("pick", ctrl) if shift else ("draw", ctrl) if area is None and not ctrl else ("area", ctrl)
                 self.vpts = []
             if self.on[0] == "pick":
                 if area is not None and area not in self.ids:
@@ -1244,10 +1509,13 @@ class CityState(object):
             self.assets = []
             self.snapmark.show(False)
         msg = None
+        if mode == "veg" and self.shud_on and self.on is not None:
+            self.shud_msg = ""  # the HUD shows the pick, not the last button's message
         if mode == "veg" and self.on is not None and self.on[0] == "pick":  # 1.38: the Park Areas selection (veg_sel)
             cur = self.node.evalParm("veg_sel").split()
+            replace = len(self.on) > 2 and self.on[2]
             new = ([] if not self.ids and not self.on[1] else [i for i in cur if i not in self.ids] if self.on[1]
-                   else cur + [i for i in self.ids if i not in cur])
+                   else list(self.ids) if replace else cur + [i for i in self.ids if i not in cur])
             self.scene_viewer.beginStateUndo("Metropolaris Park Areas")
             try:
                 self.node.parm("veg_sel").set(" ".join(new))
@@ -1265,6 +1533,8 @@ class CityState(object):
                     if name:
                         m.authored_planting(a, [pid], name)
                     msg = "Metropolaris Vegetation: new green area %s%s." % (pid, " planted with " + name if name else "")
+                    if self.shud_on:
+                        self.node.parm("veg_sel").set(pid)  # picked: Scatter Selected plants it once the city has cooked
             except ValueError as exc:
                 msg = "Metropolaris Vegetation: %s." % exc
             self.vpts = []
@@ -1709,6 +1979,143 @@ class CityState(object):
         self.stamp_info = "%s, yaw %.0f%s%s" % (plan["spec"]["label"], plan["yaw"], ", facing the street" if plan["aligned"] else "",
                                                "  OVERLAPS %s" % ", ".join(plan["hits"][:3]) if plan["hits"] else "")
 
+    # ----- 1.39 Key Zone: select a zone, draw its boundary, paint a layer's mask, stamp or erase items
+    def _kz_tool(self):
+        return self.node.parm("ia_kz_tool").evalAsString()
+
+    def _kz_layer(self):
+        """The layer Paint, Stamp and Erase work on: the Layer parameter, else the selected zone's first layer ('' when it has none)."""
+        items = [t for t in self.node.parm("ia_kz_layer").menuItems() if t]  # the selected zone's layers
+        got = self.node.evalParm("ia_kz_layer")
+        return got if got in items else (items[0] if items else "")
+
+    def _kz_ring(self, ring, excl, shift, source="draw"):
+        """A drawn ring becomes the selected zone's boundary (a new zone of the New Zone Type when none is selected; Shift adds the ring
+        beside the zone's others; an exclusion ring cuts a hole). Returns the prompt message."""
+        m, n = self._m(), self.node
+        try:
+            ring = m.kz_ring_clean(ring)
+        except ValueError as exc:
+            return "Metropolaris Key Zone: %s." % exc
+        zid = n.evalParm("kz_sel")
+        if excl and not zid:
+            return "Metropolaris Key Zone: select a zone first (Select Zone), then cut the hole."
+        if not zid:
+            self.scene_viewer.beginStateUndo("Metropolaris Add Key Zone")
+            try:
+                zid = m.kz_zone_add(n, n.parm("ia_kz_preset").evalAsString(), group=False)
+            finally:
+                self.scene_viewer.endStateUndo()
+        a = m.authored_load(n.evalParm("authored"))
+        cur = ((a.get("keyzones") or {}).get("bounds") or {}).get(zid) or {"incl": [], "excl": []}
+        if excl:
+            m.authored_kz_bounds(a, zid, excl=cur["excl"] + [ring], source=cur.get("source") or source)
+        else:
+            m.authored_kz_bounds(a, zid, incl=cur["incl"] + [ring] if shift else [ring], source=source)
+        self._write(a, "Key Zone Boundary")
+        return "Metropolaris Key Zone: %s %s." % (zid, "hole cut" if excl else "boundary set")
+
+    def _kz_ghost(self, cur):
+        """The ring being drawn (polygon corners or the freehand stroke), with the mouse as its last point."""
+        pts = list(self.kz_free if self.kz_free is not None else self.kz_pts) + ([cur] if cur is not None and self.kz_free is None else [])
+        self.ghost.setParams({"color1": hou.Vector4(RED if self._kz_tool() == "exclude" else YELLOW), "line_width": 2.0})
+        if len(pts) >= 2:
+            self.ghost.setGeometry(outline_geo([pts], closed=False))
+        self.ghost.show(len(pts) >= 2)
+
+    def _kz_draw(self, a):
+        """The Key Zone tool's overlays: every zone's boundary (green), the selected one (yellow), the holes (red), the painted cells of the layer."""
+        on = self._mode() == "kz"
+        k = a.get("keyzones") or {}
+        bounds, sel = k.get("bounds") or {}, self.node.evalParm("kz_sel")
+        for dr, rings in ((self.kzd, [r for z, v in bounds.items() if z != sel for r in v["incl"]]),
+                          (self.kzs, list((bounds.get(sel) or {}).get("incl", ()))), (self.kzx, [r for v in bounds.values() for r in v["excl"]])):
+            if on and rings:
+                dr.setGeometry(outline_geo(rings))
+            dr.show(bool(on and rings))
+        cells = ((k.get("masks") or {}).get(sel) or {}).get(self._kz_layer(), {}) if on and self._kz_tool() == "paint" else {}
+        pts = [(int(c.split(",")[0]) + .5, .4, int(c.split(",")[1]) + .5) for c in list(cells)[:MAX_BOXES]]
+        if pts:
+            self.kzm.setGeometry(points_geo(pts))
+        self.kzm.show(bool(pts))
+
+    def _kz_paint(self, xz, erase):
+        """One dab of the mask brush: the cells under it join the stroke (weights, or 0 to erase)."""
+        n, cells = self.node, self._m().kz_brush_cells(xz[0], xz[1], self.node.evalParm("ia_kz_radius"), self.node.evalParm("ia_kz_weight"))
+        for c, w in cells.items():
+            self.kz_cells[c] = 0.0 if erase else max(w, self.kz_cells.get(c, 0.0))
+        pts = [(int(c.split(",")[0]) + .5, .5, int(c.split(",")[1]) + .5) for c in list(self.kz_cells)[:MAX_BOXES]]
+        self.snapmark.setParams({"color1": hou.Vector4(GREY if erase else ORANGE), "radius": 4.0})
+        self.snapmark.setGeometry(points_geo(pts))
+        self.snapmark.show(bool(pts))
+
+    def _kz_mouse(self, reason, dev, p):
+        R = hou.uiEventReason
+        m, n, tool = self._m(), self.node, self._kz_tool()
+        ctrl, shift = dev.isCtrlKey(), dev.isShiftKey()
+        xz = None if p is None else (float(p[0]), float(p[2]))
+        msg = None
+        if tool == "paint" and xz is not None:
+            self.ring.setGeometry(self._ring_at(p, n.evalParm("ia_kz_radius")))
+            self.ring.show(True)
+        else:
+            self.ring.show(False)
+        ring_tool = tool in ("polygon", "freehand", "exclude")
+        if reason == R.Start and dev.isLeftButton():
+            self.road_press, self.kz_ctrl, self.kz_cells = True, ctrl, {}
+            self.kz_free = [xz] if ring_tool and xz is not None else None
+            if tool == "paint" and xz is not None:
+                self._kz_paint(xz, ctrl)
+        elif reason == R.Active and xz is not None and self.road_press:
+            if self.kz_free is not None and np.hypot(xz[0] - self.kz_free[-1][0], xz[1] - self.kz_free[-1][1]) >= 1.0:
+                self.kz_free.append(xz)
+            elif tool == "paint":
+                self._kz_paint(xz, self.kz_ctrl)
+        elif reason in (R.Changed, R.Picked) and (self.road_press or reason == R.Picked):
+            pressed, self.road_press = self.road_press, False
+            ctrl = self.kz_ctrl if pressed else ctrl
+            free, self.kz_free = self.kz_free, None
+            a = m.authored_load(n.evalParm("authored"))
+            zid, layer = n.evalParm("kz_sel"), self._kz_layer()
+            if tool == "select" and xz is not None:
+                have = [z["id"] for z in m.kzones_of(n)]
+                hit = m.kz_zone_at(a, xz[0], xz[1], have)
+                n.parm("kz_sel").set(hit or "")
+                shown = [z for z in have if z in ((a.get("keyzones") or {}).get("bounds") or {})]
+                msg = "Metropolaris Key Zone: %s." % ("%s selected" % hit if hit else "no zone here (outlined zones: %s; or draw one with Polygon / Freehand)" % (", ".join(shown) or "none yet"))
+            elif ring_tool and free is not None and len(free) > 3 and max(np.hypot(f[0] - free[0][0], f[1] - free[0][1]) for f in free) >= 5.0:
+                msg = self._kz_ring(free, tool == "exclude", shift, "freehand")
+                self.kz_pts = []
+            elif ring_tool and tool != "freehand" and xz is not None:  # a click: a corner (Ctrl takes the last one back)
+                self.kz_pts = self.kz_pts[:-1] if ctrl else self.kz_pts + [xz]
+            elif tool == "paint" and self.kz_cells:
+                if zid and layer:
+                    m.authored_kz_mask(a, zid, layer, self.kz_cells)
+                    self._write(a, "Key Zone Paint")
+                    msg = "Metropolaris Key Zone: %d cells %s on %s." % (len(self.kz_cells), "erased" if self.kz_ctrl else "painted", layer)
+                else:
+                    msg = "Metropolaris Key Zone: select a zone and a layer first (Interactive tab)."
+                self.kz_cells = {}
+                self.snapmark.show(False)
+            elif tool in ("stamp", "erase") and xz is not None:
+                if not (zid and layer):
+                    msg = "Metropolaris Key Zone: select a zone and a layer first (Interactive tab)."
+                elif tool == "stamp":
+                    m.authored_kz_edit(a, zid, layer, "stamp", x=xz[0], z=xz[1], yaw=float(np.radians(n.evalParm("ia_kz_rot"))))
+                    self._write(a, "Key Zone Stamp")
+                    msg = "Metropolaris Key Zone: item stamped on %s." % layer
+                else:
+                    iid = m.kz_instance_near("kz:%s:%s" % (zid, layer), xz[0], xz[1])
+                    if iid:
+                        m.authored_kz_edit(a, zid, layer, "erase", ids=[iid])
+                        self._write(a, "Key Zone Erase")
+                    msg = "Metropolaris Key Zone: %s." % ("%s erased" % iid if iid else "no item of %s under the mouse" % layer)
+        self._kz_ghost(xz)
+        self._overlays()
+        self._hud()
+        if msg:
+            self.scene_viewer.setPromptMessage(msg)
+        return True
     def _stamp_mouse(self, reason, dev, o, d, p, ix):
         R = hou.uiEventReason
         m = self._m()
@@ -1803,6 +2210,22 @@ class CityState(object):
                 self.scene_viewer.setPromptMessage("Metropolaris: road cancelled.")
                 self._hud()
                 return True
+        if self.picker is not None and key in ("Esc", "Escape"):
+            self.picker = None
+            self._hud()
+            return True
+        if self._mode() == "kz" and (self.kz_pts or self.kz_free) and key in ("Enter", "Return", "Backspace", "BackSpace", "Esc", "Escape"):
+            if key in ("Enter", "Return"):
+                self.msg = self._kz_ring(self.kz_pts, self._kz_tool() == "exclude", False)
+            elif key in ("Backspace", "BackSpace"):
+                self.kz_pts = self.kz_pts[:-1]
+            self.kz_pts, self.kz_free = ([], None) if key in ("Enter", "Return", "Esc", "Escape") else (self.kz_pts, None)
+            self._kz_ghost(None)
+            self._hud()
+            if self.msg:
+                self.scene_viewer.setPromptMessage(self.msg)
+                self.msg = None
+            return True
         if self._mode() == "emitter" and key in ("Delete", "Del", "Backspace", "BackSpace"):
             if not self._emitter_delete():  # used up either way: passed on, Houdini would delete the selected node
                 self.scene_viewer.setPromptMessage("Metropolaris: select an emitter (click it) to delete it.")
@@ -1827,6 +2250,10 @@ class CityState(object):
             n.parm("ia_sculpt_op").set(int(key) - 1)
         elif mode == "veg" and len(key) == 1 and key.isdigit() and 1 <= int(key) <= len(n.parm("ia_veg_planting").menuItems()):
             n.parm("ia_veg_planting").set(n.parm("ia_veg_planting").menuItems()[int(key) - 1])
+        elif mode == "kz" and len(key) == 1 and key.isdigit() and 1 <= int(key) <= len(n.parm("ia_kz_tool").menuItems()):
+            n.parm("ia_kz_tool").set(int(key) - 1)
+        elif mode == "kz" and key in ("[", "]"):
+            self._set("ia_kz_radius", n.evalParm("ia_kz_radius") * (1.1 if key == "]" else 1 / 1.1), .5, 100.0)
         elif mode in BRUSH and key in ("[", "]"):
             self._set("ia_radius", n.evalParm("ia_radius") * (1.1 if key == "]" else 1 / 1.1), 1.0, 2000.0)
         elif mode in ("height", "density") and key in ("-", "_", "=", "+"):

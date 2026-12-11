@@ -321,6 +321,36 @@ Demo `demos/metropolaris_markings.hip`.
   the release). *Sidewalks & Markings* switches the paint, **Paint Wear** (`road_wear`, look only: no recook of the tiles) fades and
   cracks it. Streets read at the same quality in a close render and in the viewport (Houdini GL / Storm).
 
+## Key Zones (1.39)
+Demo `demos/metropolaris_keyzones.hip`. A Key Zone is a place you dress at high detail: you pick the area, give it dressing layers of Library
+assets (and ground decals), and the zone keeps them apart from the city's own street dressing.
+
+- **Section Key Zones** (before Vegetation & Parks): **Zones** (Add Zone, the list of zones, each with On, Type, Detail, Overlap, Priority,
+  Falloff, Saved, Locked and its Layers), **Master**, **Files**, **Templates** and **Rules**. Add Zone starts a zone with the layer stack of
+  the New Zone Type (Hero Street, Back Alley, Commercial, Rooftop, Industrial, Public Space, Construction, Custom); the zone keeps no link to it.
+- **Key Zone tool** (Interactive tab, key K). Select Zone (click inside it); Polygon or Freehand Boundary (click corners and Enter, or drag a
+  ring; Shift adds a second ring; with no zone selected the ring makes a new zone); Exclusion Hole; Paint Mask (the selected layer; Ctrl erases;
+  `[` `]` change the radius); Stamp Item; Erase Item. Every edit is one undo step; edits are kept by instance id, so a new seed or a
+  neighbouring change does not move what you placed.
+- **Layers.** Each layer is `asset` (Library models) or `decal` (a flat picture of paint, stains, cracks lifted 1.5 cm over a flat surface),
+  with a target (sidewalk, road, curb, facade, rooftop, entrance, terrain, intersection, railway) and a mode: *Procedural*, *Surface*, *Brush*
+  (only where painted), *Mask* (procedural thinned by the paint) or *Line* (along the edge of the surface). Density or Count, Spacing, Clump,
+  Jitter, Scale, Random Turn / Tilt, Offset, Slope, Height range, Noise, Footprint, Priority, Seed, Budget. Assets: model names, `type:<target>`
+  (the Library's *Key Zone* category, type = target) or `kind:<street kind>`; empty uses the built-in stand-in. A layer is a street layer
+  `kz:<zone>:<layer>`, so Dress, Demolish, Deploy anything, Inspect and the camera LOD all work on it.
+- **The Key Zones HUD.** In the Key Zone tool (K) the viewport shows a section HUD: a switch (Plan / Layout, Key Zones, Vegetation, Atmosphere), a tool bar (Select, Polygon, Freehand, Hole, Add Zone) and, once a zone is picked, a panel with one row per layer. Open a row to choose its Assets (thumbnails from the Metropolaris Library or the Solaris Asset Gallery; a gallery asset is added to the Library as a Key Zone asset and deployed), its Surface (sidewalk, road, curb, facade, rooftop, entrance, terrain, intersection, railway) and its Mode (Scatter, Stamp, Brush, Line); Settings holds spacing, density, scale, turn and seed.
+- **The section switch and the Vegetation HUD.** A switch on top of the viewport (Plan / Layout, Key Zones, Vegetation, Atmosphere) is there in every tool; Plan / Layout keeps the tool rail, now without Emitter, Vegetation and Key Zone (they keep their keys D, G and K). In Vegetation the tool bar has Pick (click a green area; Shift adds, Ctrl takes it off, empty ground clears), Draw Area (drag a ring on the ground), Select All, None, Scatter Selected and Master Park. The panel shows the picked areas and their park group: a row per layer with On, Type (tree, shrub, flower, grass, rock, hedge), Assets (thumbnails from the Library's Park assets or the Solaris Asset Gallery; Use makes them Park assets of that type) and Settings (density, spacing, scale, turn, seed). Atmosphere shows the Emitter tool for now.
+- **Overlap with the city.** *Add*: on top of the city. *Replace*: the city's items of the layers' targets inside the zone are taken out.
+  *Exclude*: every city asset in it is taken out. A higher Priority zone also clears the lower ones.
+- **Master.** *Master On* gives every zone one Density, Scale and Seed multiplier; a zone can keep its own value (Local) or lock it, as Park Areas do.
+- **Save Zone.** Writes the dressed layers to the Cache Folder; *Saved* loads them without scattering. The zone says when the layers or the city
+  changed since. *Regenerate* adds 1 to every layer's seed.
+- **Templates and Rules.** *Promote Layer / Zone To Template* writes `<Folder>/<name>_v###.json` (settings only: never boundary, masks or edits);
+  *Apply Template* (or *Preview Template*) gives another zone an independent copy. **Rules** apply a template to every Site camera (a zone made
+  from the ground each camera sees over the playbar's frames, refreshed when the camera moves), one camera, or every zone of a type; a Locked zone stays.
+- **Decals** read a folder of maps per set (albedo, opacity, roughness, normal; the same reader as the lawn) from the Decal Folder; the Detail menu
+  picks the map size (City 1K, Mid 2K, Hero 4K). Not checked in a Karma render yet (GUI).
+
 ## Park groups, templates and sections (1.38)
 
 - **Sections.** The parameter pane is three sections that open and close: **Plan & Layout**, **Vegetation & Parks** (Park Areas, Park Groups,

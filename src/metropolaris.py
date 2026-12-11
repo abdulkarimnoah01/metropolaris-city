@@ -214,7 +214,7 @@ def vary_lot(P, zone, rid, l, l0):
 # camera distance (m) beyond which a layer is not generated, when a detail camera is set
 LOD_DIST = dict(lights=2500, furniture=400, trees=1800, vehicles=900, people=350, rooftop=1000, props=300,
                 facade=1200, roaddetail=300, utilities=1500, signals=1200, cables=800, weathering=900, micro=300,
-                promenade=1500, paint=700, rails=800, vegetation=900)  # 1.37 vegetation: every Planting layer; 1.23 11 Dress: lamps, benches and a railing along the water; 1.36 paint: the viewport stripes; 1.37 rails: a railway's sleepers
+                promenade=1500, paint=700, rails=800, vegetation=900, keyzones=1200)  # 1.39 keyzones: every Key Zone layer (decals too); 1.37 vegetation: every Planting layer; 1.23 11 Dress: lamps, benches and a railing along the water; 1.36 paint: the viewport stripes; 1.37 rails: a railway's sleepers
 DEFAULTS = dict(city_root="/World/City", tile_size=250.0, seed_layout=1, level_height=8.0, road_width=8.0,
                 sidewalk=3.0, deck_thickness=1.0, support_spacing=30.0, lot_frontage=26.0, lot_depth=28.0,
                 lot_rows=6, lot_method="frontage", lay_facades=0, region="generic", min_height=12.0, max_height=120.0, skyline_radius=180.0, seed_massing=1,
@@ -233,7 +233,7 @@ DEFAULTS = dict(city_root="/World/City", tile_size=250.0, seed_layout=1, level_h
                 authored="", rules_zones="", bp_preview="",
                 fill_on=0, fill_density=40.0, fill_min=10.0, fill_max=40.0, fill_gap=4.0, seed_fill=1, fill_shapes=0.0,
                 lay_promenade=0, promenade_spacing=25.0, dress_curb=0.0,  # 1.23 11 Dress
-                grass_tex=0, grass_tile=4.0, plantings=[],  # 1.37 Vegetation: off in the pure API
+                grass_tex=0, grass_tile=4.0, plantings=[], kzones=[], kz_decal_dir="",  # 1.37 Vegetation, 1.39 Key Zones (zone dicts: KZ_ZONE keys + id + layers): off in the pure API
                 grass_a="", grass_b="", grass_res="2k", grass_scan=1.0, grass_moss=.35, grass_moss_size=14.0,  # 1.38 scanned lawn
                 veg_m_density=1.0, veg_m_scale=1.0, veg_m_seed=0,  # 1.38 master defaults of every green area (an area's own values win)
                 deploy="off", deploy_assets=[],  # 1.27 Deploy: off = the blocking city
@@ -495,7 +495,7 @@ def deploy_snapshot(data, max_tris=10 ** 9, prop_max_tris=10 ** 9):
     out = []
     for a in data.get("assets", ()):
         where, typ = ml.asset_placement(a)
-        building = where not in (None, "street", "park")
+        building = where not in (None, "street", "park", "keyzone")
         f = os.path.normpath(str(a.get("file", "")))
         if where is None or (typ is None and not building) or not os.path.isfile(f):
             continue
@@ -510,7 +510,7 @@ def deploy_snapshot(data, max_tris=10 ** 9, prop_max_tris=10 ** 9):
         if "landmark" in tags:
             atmo["landmark"] = True  # 1.30: a landmark asset is never proxied in the viewport
         for m in ms:
-            out.append(dict({k: a[k] for k in ("frontage", "corner", "entrance") if a.get(k)}, **atmo, file=m["file"], name=m["name"],
+            out.append(dict({k: a[k] for k in ("frontage", "corner", "entrance") if a.get(k)}, **atmo, asset=str(a.get("name") or ""), file=m["file"], name=m["name"],
                             district=where, type=typ, w=m["w"], h=m["h"], d=m["d"], tris=m["tris"], lods=list(m["lods"])))
     return out
 
@@ -533,7 +533,7 @@ def deploy_models(snapshot):
         if not os.path.isfile(e["file"]):
             missing.append(e["file"])
             continue
-        m = dict(name=_legal("dep%d_%s" % (n, e["name"])), file=e["file"], w=e["w"], h=e["h"], d=e["d"], lw=math.log(e["w"]),
+        m = dict(name=_legal("dep%d_%s" % (n, e["name"])), lib=_legal(e.get("asset") or e["name"]), file=e["file"], w=e["w"], h=e["h"], d=e["d"], lw=math.log(e["w"]),
                  lh=math.log(e["h"]), ld=math.log(e["d"]), tris=e["tris"], lods=tuple(e["lods"]))
         if e.get("atmo"):
             m["atmo"] = e["atmo"]  # 1.28: an asset tagged smoke or steam emits (atmo_sources)
@@ -543,6 +543,8 @@ def deploy_models(snapshot):
             street.setdefault(e["type"], []).append(m)
         elif e["district"] == "park":  # 1.37: park_<type>: the Vegetation layers of that type (park_tree: also the old park trees)
             street.setdefault("park_" + (e.get("type") or "tree"), []).append(m)
+        elif e["district"] == "keyzone":  # 1.39: kz_<target>: what a Key Zone layer's `type:<target>` token draws from
+            street.setdefault("kz_" + (e.get("type") or "terrain"), []).append(m)
         else:
             m.update({k: (float(e[k]) if k == "frontage" else e[k]) for k in ("frontage", "corner", "entrance") if e.get(k)})
             bank.append(dict(m, zone=e["district"], type=ml.FAMILY_OF_TYPE.get(e["type"], e["type"]) if e["type"] else "any",
@@ -2381,7 +2383,8 @@ def grass_tex_dir(street_dir):
 
 
 SURFACE_CHANNELS = {"albedo": ("albedo", "diffuse", "basecolor"), "ao": ("ao",), "roughness": ("roughness",),
-                    "normal": ("normal",), "displacement": ("displacement", "height")}
+                    "normal": ("normal",), "displacement": ("displacement", "height"),
+                    "opacity": ("opacity", "alpha", "mask")}  # 1.39: a decal set's cut-out
 
 
 def surface_maps(folder, res="2k"):
@@ -2833,6 +2836,7 @@ def atmo_apply_preset(node):
 # 1.14: brush settings of the Interactive Mode viewer state; no node reads them, so changing a brush never cooks
 UI_ONLY = {"var_group", "ia_inspect", "ia_veg_planting", "veg_sel",
            "veg_tpl", "veg_tpl_dir",
+           "kz_sel", "kz_tpl", "kz_tpl_dir", "ia_kz_tool", "ia_kz_layer", "ia_kz_preset", "ia_kz_radius", "ia_kz_weight", "ia_kz_rot", "ia_kz_info",  # 1.39 Key Zones
            "ia_mode", "ia_zone", "dp_zone", "dp_pick", "ia_radius", "ia_strength", "ia_info", "ia_road_class", "ia_snap", "ia_road_type", "ia_road_mode", "ia_grid_snap", "ia_road_h", "ia_ikind",
            "ia_shore_side", "ia_shore_island", "ia_shore_beach",  # 1.36
            "ia_stamp_src", "ia_stamp_fam",
@@ -4138,6 +4142,10 @@ def authored_load(text):
             raise ValueError("Authored City Data: the area values of %s are {v: {...}, lock: [...]}" % k)
         authored_veg_area(out, [k], "set", v["v"])
         authored_veg_area(out, [k], "lock", {x: out["veg_area"][k]["v"][x] for x in v.get("lock", ()) if x in out["veg_area"].get(k, {}).get("v", {})})
+    if a.get("keyzones"):  # 1.39 Key Zones: bounds, painted masks and hand edits
+        out["keyzones"] = _kz_load(a["keyzones"])
+        if not out["keyzones"]:
+            out.pop("keyzones")
     out["lookdev"] = {}
     for k, v in dict(a.get("lookdev", {})).items():  # 1.24 Lookdev
         if not isinstance(v, dict) or set(v) - set(LOOKDEV_KEYS):
@@ -4194,12 +4202,12 @@ def authored_dump(a):
              demolished=sorted(set(a["demolished"])), roads_removed=sorted(set(a["roads_removed"])),
              site={k: v for k, v in a.get("site", {}).items() if v and not (k == "cell" and v == FILL_CELL)},
              road_edits=a.get("road_edits", {}))
-    for k in ("site", "road_edits", "palettes", "dress", "lookdev", "edit", "removed", "swapped", "plantings", "veg_area"):
+    for k in ("site", "road_edits", "palettes", "dress", "lookdev", "edit", "removed", "swapped", "plantings", "veg_area", "keyzones"):
         if not a.get(k):
             a.pop(k, None)
     if not any(a.get(k) for k in ("zones", "height", "demolished", "locked", "roads", "roads_removed", "density", "districts",
                                   "reseed", "stamps", "styles", "overrides", "ground", "site", "road_edits", "palettes",
-                                  "dress", "lookdev", "edit", "removed", "swapped", "plantings", "veg_area")):
+                                  "dress", "lookdev", "edit", "removed", "swapped", "plantings", "veg_area", "keyzones")):
         return ""
     return json.dumps(a, sort_keys=True, separators=(",", ":"))
 
@@ -4859,16 +4867,22 @@ def authored_veg_area(a, ids, op, values=None):
     bad = [k for k in keys if k not in VEG_AREA]
     if bad:
         raise ValueError("Area values: unknown %s (use %s)" % (", ".join(map(str, bad)), ", ".join(VEG_AREA)))
-    table = a.setdefault("veg_area", {})
+    values_op(a.setdefault("veg_area", {}), ids, op, keys, values, _veg_area_value, "A green area id")
+    return a
+
+
+def values_op(table, ids, op, keys, values, check, what):
+    """1.38 / 1.39, shared by the green areas and the Key Zones: write the creative values of `keys` of every id into `table`
+    ({id: {"v": {key: number}, "lock": [key]}}); op as authored_veg_area says. `check(key, value)` returns the number or raises."""
     for i in ids:
         if not isinstance(i, str) or not i:
-            raise ValueError("A green area id is a string, not %r" % (i,))
+            raise ValueError("%s is a string, not %r" % (what, i))
         rec = table.setdefault(i, {"v": {}, "lock": []})
         for k in keys:
             if op == "set" and k not in rec["lock"]:
-                rec["v"][k] = _veg_area_value(k, values[k])
+                rec["v"][k] = check(k, values[k])
             elif op == "lock":
-                rec["v"][k] = _veg_area_value(k, values[k])
+                rec["v"][k] = check(k, values[k])
                 if k not in rec["lock"]:
                     rec["lock"].append(k)
             elif op == "unlock" and k in rec["lock"]:
@@ -4878,7 +4892,14 @@ def authored_veg_area(a, ids, op, values=None):
         rec["lock"] = [k for k in VEG_AREA if k in rec["lock"] and k in rec["v"]]
         if not rec["v"]:
             table.pop(i)
-    return a
+    return table
+
+
+def inherit(master, rec, keys):
+    """1.38 / 1.39, shared: {key: (value, state)} of a record {"v", "lock"}: its own value (Local, or Locked) else the master's (Inherited)."""
+    rec = rec or {}
+    return {k: ((rec["v"][k], "Locked" if k in rec.get("lock", ()) else "Local") if k in rec.get("v", {}) else (master[k], "Inherited"))
+            for k in keys}
 
 
 def veg_master(P):
@@ -4888,9 +4909,7 @@ def veg_master(P):
 
 def veg_area_values(master, A, aid):
     """1.38: {key: (value, state)} of green area `aid`: its own authored value (Local, or Locked) or the master's (Inherited)."""
-    rec = (A.get("veg_area") or {}).get(aid) or {}
-    return {k: ((rec["v"][k], "Locked" if k in rec.get("lock", ()) else "Local") if k in rec.get("v", {}) else (master[k], "Inherited"))
-            for k in VEG_AREA}
+    return inherit(master, (A.get("veg_area") or {}).get(aid), VEG_AREA)
 
 
 def veg_area_layers(layers, vals):
@@ -4899,6 +4918,346 @@ def veg_area_layers(layers, vals):
     d, s, sd = vals
     return [dict(L, density=L["density"] * d, smin=L["smin"] * s, smax=L["smax"] * s, seed=int(L["seed"]) + int(sd)) for L in layers]
 
+
+
+# ----- 1.39 Key Zones: persistent high-detail dressing zones. The settings (name, type, overlap, layers) are HDA parameters (P["kzones"]);
+# the geometry and hand edits live in authored["keyzones"] = {"bounds": {zone: {incl, excl, source, ref}}, "masks": {zone: {layer: {cell: w}}},
+# "edits": {zone: {layer: {stamp, erase, xf, replace, pin}}}}.
+KZ_TARGETS = ("sidewalk", "road", "curb", "facade", "rooftop", "entrance", "terrain", "intersection", "railway")
+KZ_MODES = ("procedural", "surface", "brush", "mask", "line")
+KZ_KINDS = ("asset", "decal")
+KZ_OVERLAP = ("add", "replace", "exclude")
+KZ_DETAIL = {"city": dict(budget=.25, res="1k", full=False), "mid": dict(budget=.6, res="2k", full=True),
+             "hero": dict(budget=1.0, res="4k", full=True)}  # budget x the layer's budget; res: decal maps; full: Library Detail as set, else bounding boxes
+KZ_FLAT = ("sidewalk", "road", "curb", "rooftop", "terrain", "intersection", "railway")  # what a decal lies on (not a wall or a door)
+KZ_MAX = 20000  # instances per layer
+KZ_ID = re.compile(r"^KZ_\d{3,}$")
+KZ_LAYER = dict(name="layer", on=True, kind="asset", target="sidewalk", mode="procedural", assets="", density=1.0, count=0, spacing=2.0,
+                clump=0.0, clump_size=10.0, jitter=.3, smin=.9, smax=1.1, yaw=360.0, tilt=0.0, offset=0.0, align=True, slope=90.0,
+                hmin=-1000.0, hmax=1000.0, noise=0.0, noise_size=20.0, footprint=.5, priority=0, seed=0, budget=750,
+                decal="", decal_size=1.0, solo=False, lock=False)
+KZ_LAYER_KEYS = tuple(KZ_LAYER)
+KZ_RANGE = dict(density=(0, 20), count=(0, KZ_MAX), spacing=(0, 500), clump=(0, 1), clump_size=(.5, 500), jitter=(0, 1), smin=(.01, 50),
+                smax=(.01, 50), yaw=(0, 360), tilt=(0, 90), offset=(-50, 50), slope=(0, 90), hmin=(-1e4, 1e4), hmax=(-1e4, 1e4),
+                noise=(0, 1), noise_size=(.5, 1000), footprint=(0, 50), priority=(-100, 100), seed=(0, 999999), budget=(1, KZ_MAX),
+                decal_size=(.05, 100))
+KZ_ZONE = dict(name="", type="custom", on=True, detail="hero", overlap="add", priority=0, falloff=1.0, saved=False, lock=False)
+KZ_TYPES = {  # starter layer stacks (a zone keeps no link to its preset)
+    "hero_street": [dict(name="furniture", target="sidewalk", assets="type:sidewalk", spacing=6.0),
+                    dict(name="signals", target="intersection", assets="type:intersection", spacing=12.0),
+                    dict(name="microdetails", target="sidewalk", assets="type:sidewalk", spacing=1.2, smin=.5, smax=.9),
+                    dict(name="decals", kind="decal", target="road", mode="mask", noise=.6)],
+    "back_alley": [dict(name="pipes", target="facade", mode="line", assets="type:facade", spacing=3.0),
+                   dict(name="dumpsters", target="road", assets="type:road", spacing=14.0),
+                   dict(name="vents", target="facade", assets="type:facade", spacing=5.0),
+                   dict(name="puddles", kind="decal", target="road", mode="mask", noise=.7)],
+    "commercial": [dict(name="storefronts", target="entrance", assets="type:entrance", spacing=4.0),
+                   dict(name="signs", target="facade", assets="type:facade", spacing=7.0),
+                   dict(name="seating", target="sidewalk", assets="type:sidewalk", spacing=5.0)],
+    "rooftop": [dict(name="hvac", target="rooftop", assets="type:rooftop", spacing=6.0),
+                dict(name="antennas", target="rooftop", assets="type:rooftop", spacing=9.0)],
+    "industrial": [dict(name="machinery", target="terrain", assets="type:terrain", spacing=10.0),
+                   dict(name="containers", target="terrain", assets="type:terrain", spacing=14.0),
+                   dict(name="stains", kind="decal", target="terrain", mode="mask", noise=.5)],
+    "public_space": [dict(name="furniture", target="sidewalk", assets="type:sidewalk", spacing=7.0),
+                     dict(name="plants", target="terrain", assets="type:terrain", spacing=4.0)],
+    "construction": [dict(name="fences", target="curb", mode="line", assets="type:curb", spacing=2.5),
+                     dict(name="materials", target="terrain", assets="type:terrain", spacing=8.0)],
+    "custom": []}
+
+
+def _kz_num(key, v):
+    lo, hi = KZ_RANGE[key]
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        raise ValueError("Key Zone layer %s is a number, not %r" % (key, v))
+    if key in ("seed", "budget", "count"):
+        if x != int(x):
+            raise ValueError("Key Zone layer %s is a whole number, not %r" % (key, v))
+        x = int(x)
+    if not (lo <= x <= hi):  # also False for NaN
+        raise ValueError("Key Zone layer %s runs from %s to %s, not %s" % (key, lo, hi, v))
+    return x
+
+
+def kz_layer(**kw):
+    """1.39 Key Zones: a layer's settings (KZ_LAYER keys) with defaults filled in. ValueError for an unknown key, a kind / target / mode
+    outside KZ_KINDS / KZ_TARGETS / KZ_MODES, a number outside KZ_RANGE, a name that is empty or has ':' (ids use it), smin above smax."""
+    bad = sorted(set(kw) - set(KZ_LAYER))
+    if bad:
+        raise ValueError("Key Zone layer: unknown %s (use %s)" % (", ".join(bad), ", ".join(KZ_LAYER_KEYS)))
+    out = dict(KZ_LAYER, **kw)
+    for key, allowed in (("kind", KZ_KINDS), ("target", KZ_TARGETS), ("mode", KZ_MODES)):
+        if out[key] not in allowed:
+            raise ValueError("Key Zone layer %s is one of %s, not %r" % (key, ", ".join(allowed), out[key]))
+    for key in KZ_RANGE:
+        out[key] = _kz_num(key, out[key])
+    for key in ("name", "assets", "decal"):
+        out[key] = str(out[key]).strip()
+    if not out["name"] or ":" in out["name"] or "/" in out["name"] or "\\" in out["name"]:
+        raise ValueError("A Key Zone layer name is not empty and has no ':', '/' or backslash, not %r" % out["name"])
+    if out["smin"] > out["smax"]:
+        raise ValueError("Key Zone layer scale: smin %s is above smax %s" % (out["smin"], out["smax"]))
+    if out["kind"] == "decal" and out["target"] not in KZ_FLAT:
+        raise ValueError("A Key Zone decal lies on a flat surface (%s), not on %r" % (", ".join(KZ_FLAT), out["target"]))
+    for key in ("on", "align", "solo", "lock"):
+        out[key] = bool(out[key])
+    return out
+
+
+def kz_zone(**kw):
+    """1.39: a zone's settings (KZ_ZONE keys) with defaults filled in; ValueError for an unknown key, type, detail or overlap."""
+    bad = sorted(set(kw) - set(KZ_ZONE))
+    if bad:
+        raise ValueError("Key Zone: unknown %s (use %s)" % (", ".join(bad), ", ".join(KZ_ZONE)))
+    out = dict(KZ_ZONE, **kw)
+    for key, allowed in (("type", tuple(KZ_TYPES)), ("detail", tuple(KZ_DETAIL)), ("overlap", KZ_OVERLAP)):
+        if out[key] not in allowed:
+            raise ValueError("Key Zone %s is one of %s, not %r" % (key, ", ".join(allowed), out[key]))
+    for key, lo, hi in (("priority", -100, 100), ("falloff", 0, 100)):
+        try:
+            ok = lo <= float(out[key]) <= hi
+        except (TypeError, ValueError):
+            ok = False
+        if not ok:
+            raise ValueError("Key Zone %s runs from %s to %s, not %r" % (key, lo, hi, out[key]))
+    out["name"], out["on"], out["saved"], out["lock"] = str(out["name"]).strip(), bool(out["on"]), bool(out["saved"]), bool(out["lock"])
+    return out
+
+
+def _kz_id(zone):
+    if not isinstance(zone, str) or not KZ_ID.match(zone):
+        raise ValueError("A Key Zone id is KZ_001, KZ_002 ..., not %r" % (zone,))
+    return zone
+
+
+def _kz_name(layer):
+    if not isinstance(layer, str) or not layer.strip() or ":" in layer:
+        raise ValueError("A Key Zone layer name is not empty and has no ':', not %r" % (layer,))
+    return layer
+
+
+def _kz_ring(ring, what):
+    out = []
+    for p in ring or ():
+        try:
+            x, z = float(p[0]), float(p[1])
+        except (TypeError, ValueError, IndexError):
+            raise ValueError("%s: a point is [x, z], not %r" % (what, p))
+        if not (math.isfinite(x) and math.isfinite(z)):
+            raise ValueError("%s: a point is finite, not %r" % (what, p))
+        out.append([round(x, 2), round(z, 2)])
+    if len(out) < 3:
+        raise ValueError("%s: a ring needs three points, got %d" % (what, len(out)))
+    return out
+
+
+def _kz_prune(a):
+    k = a.get("keyzones")
+    if k is not None:
+        for sub in ("bounds", "masks", "edits", "values"):
+            k[sub] = {z: v for z, v in k.get(sub, {}).items() if v}
+        for z, layers in list(k["edits"].items()):
+            k["edits"][z] = {l: r for l, r in layers.items() if r}
+        k["edits"] = {z: v for z, v in k["edits"].items() if v}
+        if not any(k.values()):
+            a.pop("keyzones")
+    return a
+
+
+def _kz(a):
+    k = a.setdefault("keyzones", {"bounds": {}, "masks": {}, "edits": {}})
+    k.setdefault("values", {})
+    return k
+
+
+def authored_kz_bounds(a, zone, incl=None, excl=None, source="draw", ref=None):
+    """1.39 Key Zones: the boundary of `zone`: inclusion rings `incl` (a ring or a list of rings, [x, z] points) and exclusion rings `excl`.
+    source: draw, freehand, brush, parcel, street, building or camera; ref: what it came from (parcel ids, a camera path). Writes only the
+    rings given. ValueError for a bad id, a ring of fewer than three finite points, or an unknown source. Returns a."""
+    _kz_id(zone)
+    if source not in ("draw", "freehand", "brush", "parcel", "street", "building", "camera"):
+        raise ValueError("A Key Zone boundary comes from draw, freehand, brush, parcel, street, building or camera, not %r" % (source,))
+    rec = dict(_kz(a)["bounds"].get(zone) or {"incl": [], "excl": []})
+    for key, rings in (("incl", incl), ("excl", excl)):
+        if rings is not None:
+            rings = [rings] if rings and not isinstance(rings[0][0], (list, tuple)) else rings
+            rec[key] = [_kz_ring(r, "Key Zone %s %s" % (zone, key)) for r in rings]
+    rec["source"], rec["ref"] = source, ref
+    if not rec["incl"] and not rec["excl"]:
+        _kz(a)["bounds"].pop(zone, None)
+    else:
+        a["keyzones"]["bounds"][zone] = rec
+    return _kz_prune(a)
+
+
+def authored_kz_mask(a, zone, layer, cells):
+    """1.39: the painted weights {cell "i,j": 0..1} of `layer` in `zone` on 1 m cells. A weight of 0 removes the cell (nothing painted);
+    the layer's mask / brush mode reads them. ValueError for a bad id, name, cell key or weight. Returns a."""
+    _kz_id(zone), _kz_name(layer)
+    if not isinstance(cells, dict):
+        raise ValueError("Key Zone mask cells are {cell: weight}")
+    cur = dict((_kz(a)["masks"].get(zone) or {}).get(layer, {}))
+    for k, v in cells.items():
+        try:
+            ok = 0.0 <= float(v) <= 1.0
+        except (TypeError, ValueError):
+            ok = False
+        if not re.match(r"^-?\d+,-?\d+$", str(k)) or not ok:
+            raise ValueError("A Key Zone mask cell is 'i,j' with a weight from 0 to 1, not %r: %r" % (k, v))
+        if float(v) <= 0.0:
+            cur.pop(str(k), None)
+        else:
+            cur[str(k)] = round(float(v), 3)
+    zl = a["keyzones"]["masks"].setdefault(zone, {})
+    if cur:
+        zl[layer] = cur
+    else:
+        zl.pop(layer, None)
+    return _kz_prune(a)
+
+
+KZ_EDIT_OPS = ("stamp", "erase", "unerase", "xf", "xf_reset", "replace", "pin", "unpin")
+
+
+def authored_kz_edit(a, zone, layer, op, **kw):
+    """1.39 Key Zones hand edits of `layer` in `zone`, kept by instance id (they survive a seed or neighbour change):
+    stamp (x, z, yaw=0, s=1, model='') adds an instance, id kz:<zone>:<layer>:s<n>; erase (ids=[...]) / unerase; xf (id, any of x, z, yaw, s)
+    moves, turns or scales one; xf_reset (id); replace (id, model; '' puts the generated model back); pin (id, x, z, yaw, s, model) keeps one
+    instance at that placement whatever the scatter does; unpin (id). ValueError for a bad op, id or number. Returns a."""
+    _kz_id(zone), _kz_name(layer)
+    if op not in KZ_EDIT_OPS:
+        raise ValueError("Key Zone edit op is one of %s, not %r" % (", ".join(KZ_EDIT_OPS), op))
+    rec = _kz(a)["edits"].setdefault(zone, {}).setdefault(layer, {})
+    prefix = "kz:%s:%s:" % (zone, layer)
+
+    def num(k, default=None):
+        v = kw.get(k, default)
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            raise ValueError("Key Zone edit %s: %s is a number, not %r" % (op, k, v))
+        if not math.isfinite(v):
+            raise ValueError("Key Zone edit %s: %s is finite" % (op, k))
+        return round(v, 3)
+
+    def iid():
+        i = kw.get("id")
+        if not isinstance(i, str) or not i.startswith(prefix):
+            raise ValueError("Key Zone edit %s: id is an instance id of %s, not %r" % (op, prefix, i))
+        return i
+    if op == "stamp":
+        n = 1 + max([int(s["id"].rsplit(":s", 1)[1]) for s in rec.get("stamp", ())] or [0])
+        rec.setdefault("stamp", []).append(dict(id="%ss%d" % (prefix, n), x=num("x"), z=num("z"), yaw=num("yaw", 0), s=num("s", 1),
+                                                  model=str(kw.get("model") or "")))
+    elif op in ("erase", "unerase"):
+        ids = kw.get("ids") or ()
+        if not ids or not all(isinstance(i, str) and i.startswith(prefix) for i in ids):
+            raise ValueError("Key Zone edit %s: ids are instance ids of %s" % (op, prefix))
+        cur = set(rec.get("erase", ()))
+        stamps = {i for i in ids if re.match(r"^s\d+$", i.rsplit(":", 1)[1])}  # a stamp that is erased is gone (its id is free again), not listed
+        rec["erase"] = sorted(cur | (set(ids) - stamps) if op == "erase" else cur - set(ids))
+        if op == "erase" and stamps:
+            rec["stamp"] = [s for s in rec.get("stamp", ()) if s["id"] not in stamps]
+    elif op == "xf":
+        i = iid()
+        vals = {k: num(k) for k in ("x", "z", "yaw", "s") if k in kw}
+        if not vals:
+            raise ValueError("Key Zone edit xf: give x, z, yaw or s")
+        rec.setdefault("xf", {}).setdefault(i, {}).update(vals)
+    elif op == "xf_reset":
+        rec.setdefault("xf", {}).pop(iid(), None)
+    elif op == "replace":
+        i = iid()
+        if kw.get("model"):
+            rec.setdefault("replace", {})[i] = str(kw["model"])
+        else:
+            rec.setdefault("replace", {}).pop(i, None)
+    elif op == "pin":
+        rec.setdefault("pin", {})[iid()] = dict(x=num("x"), z=num("z"), yaw=num("yaw", 0), s=num("s", 1), model=str(kw.get("model") or ""))
+    elif op == "unpin":
+        rec.setdefault("pin", {}).pop(iid(), None)
+    for k in [k for k, v in rec.items() if not v]:
+        rec.pop(k)
+    return _kz_prune(a)
+
+
+def _kz_value(key, v):
+    return _veg_area_value(key, v)
+
+
+def authored_kz_values(a, zones, op, values=None):
+    """1.39 Key Zones: per zone, the creative values of the Master (density, scale, seed: VEG_AREA) it keeps its own number for, as
+    authored_veg_area does for a green area (same ops: set, lock, unlock, reset; Local, Locked or Inherited). ValueError for a bad
+    zone id, key or number. Returns a."""
+    if op not in ("set", "lock", "unlock", "reset"):
+        raise ValueError("Key Zone values: op is set, lock, unlock or reset, not %r" % (op,))
+    keys = list(VEG_AREA if values is None else values)
+    bad = [k for k in keys if k not in VEG_AREA]
+    if bad:
+        raise ValueError("Key Zone values: unknown %s (use %s)" % (", ".join(map(str, bad)), ", ".join(VEG_AREA)))
+    for z in zones:
+        _kz_id(z)
+    values_op(_kz(a)["values"], zones, op, keys, values, _kz_value, "A Key Zone id")
+    return _kz_prune(a)
+
+
+def authored_kz_remove(a, zone, layer=None):
+    """1.39: take a Key Zone (or one of its layers) out of the authored data: its boundary, masks and hand edits. Returns a."""
+    _kz_id(zone)
+    k = a.get("keyzones")
+    if not k:
+        return a
+    if layer is None:
+        for sub in ("bounds", "masks", "edits", "values"):
+            k[sub].pop(zone, None)
+    else:
+        _kz_name(layer)
+        for sub in ("masks", "edits"):
+            k[sub].get(zone, {}).pop(layer, None)
+    return _kz_prune(a)
+
+
+def kz_next_id(a, used=()):
+    """1.39: the next free zone id (KZ_001 ...) beside the zones of the authored data and the ids in `used` (the HDA's zones)."""
+    k = a.get("keyzones") or {}
+    have = set(used) | set(k.get("bounds", {})) | set(k.get("masks", {})) | set(k.get("edits", {})) | set(k.get("values", {}))
+    n = 1 + max([int(z[3:]) for z in have if KZ_ID.match(z)] or [0])
+    return "KZ_%03d" % n
+
+
+def _kz_load(raw):
+    """authored_load for the Key Zones record: every part goes through its validator; ValueError names what is wrong."""
+    out = {}
+    if not isinstance(raw, dict) or set(raw) - {"bounds", "masks", "edits", "values"}:
+        raise ValueError("Authored City Data: keyzones has bounds, masks, edits and values")
+    for z, rec in dict(raw.get("values", {})).items():
+        free = {k: v for k, v in dict(rec.get("v", {})).items() if k not in rec.get("lock", ())}
+        authored_kz_values(out, [z], "set", free) if free else None
+        held = {k: v for k, v in dict(rec.get("v", {})).items() if k in rec.get("lock", ())}
+        authored_kz_values(out, [z], "lock", held) if held else None
+    for z, b in dict(raw.get("bounds", {})).items():
+        authored_kz_bounds(out, z, incl=b.get("incl", []), excl=b.get("excl", []), source=b.get("source", "draw"), ref=b.get("ref"))
+    for z, layers in dict(raw.get("masks", {})).items():
+        for l, cells in layers.items():
+            authored_kz_mask(out, z, l, cells)
+    for z, layers in dict(raw.get("edits", {})).items():
+        for l, rec in layers.items():
+            if set(rec) - {"stamp", "erase", "xf", "replace", "pin"}:
+                raise ValueError("Authored City Data: the edits of %s %s are stamp, erase, xf, replace and pin" % (z, l))
+            for s in rec.get("stamp", ()):
+                authored_kz_edit(out, z, l, "stamp", **{k: s[k] for k in ("x", "z", "yaw", "s", "model") if k in s})
+                out["keyzones"]["edits"][z][l]["stamp"][-1]["id"] = s["id"]  # keep the recorded id (n may have gaps)
+            if rec.get("erase"):
+                authored_kz_edit(out, z, l, "erase", ids=list(rec["erase"]))
+            for i, v in dict(rec.get("xf", {})).items():
+                authored_kz_edit(out, z, l, "xf", id=i, **v)
+            for i, m_ in dict(rec.get("replace", {})).items():
+                authored_kz_edit(out, z, l, "replace", id=i, model=m_)
+            for i, v in dict(rec.get("pin", {})).items():
+                authored_kz_edit(out, z, l, "pin", id=i, **v)
+    return out.get("keyzones")
 
 
 # ----- 1.38 Templates: a dressed area (its Planting and values) saved as a JSON file and applied to other areas
@@ -5034,11 +5393,1012 @@ def _vegetation(P, A, osite, park_lots, zone_of, flots, polys, lines, choice, gy
     return out, planted
 
 
+# ----- 1.39 Key Zones: the region of a zone, the target surfaces of the city inside it, and the scatter modes
+class KZRegion:
+    """A zone's boundary: inclusion rings minus exclusion rings ([(x, z)] each), thinned to nothing across `falloff` metres from any edge.
+    A ring of fewer than three points is ignored, so a half drawn zone is an empty region (area 0, contains nothing)."""
+
+    def __init__(self, bounds, falloff=0.0):
+        b = bounds or {}
+        self.incl = [[(float(p[0]), float(p[1])) for p in r] for r in b.get("incl", ()) if len(r) >= 3]
+        self.excl = [[(float(p[0]), float(p[1])) for p in r] for r in b.get("excl", ()) if len(r) >= 3]
+        self.falloff = max(0.0, float(falloff))
+        pts = [p for r in self.incl for p in r]
+        self.bbox = (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts)) if pts else (0.0, 0.0, 0.0, 0.0)
+        self.area = max(0.0, sum(abs(_area(r)) for r in self.incl) - sum(abs(_area(r)) for r in self.excl)) if pts else 0.0
+
+    def contains(self, x, z):
+        p = (x, z)
+        return any(_in_poly(p, r) for r in self.incl) and not any(_in_poly(p, r) for r in self.excl)
+
+    def weight(self, x, z):
+        """1 inside, 0 outside or in a hole, between across the falloff band."""
+        if not self.contains(x, z):
+            return 0.0
+        if self.falloff <= 0.0:
+            return 1.0
+        d = min(_seg_dist((x, z), r[i - 1], r[i]) for r in self.incl + self.excl for i in range(len(r)))
+        return min(1.0, d / self.falloff)
+
+
+def _kz_overlap(ring, bbox, pad=2.0):
+    xs, zs = [p[0] for p in ring], [p[1] for p in ring]
+    return min(xs) <= bbox[2] + pad and max(xs) >= bbox[0] - pad and min(zs) <= bbox[3] + pad and max(zs) >= bbox[1] - pad
+
+
+def _kz_up():
+    return (0.0, 1.0, 0.0)
+
+
+def kz_targets(target, region, ctx):
+    """1.39 Key Zones: the surfaces of `target` (KZ_TARGETS) inside the bounding box of `region`, from the data the build already has.
+    ctx: lines (street dicts), lots (lot dicts with box / c / n / h), sidewalk (m), spans (optional, _road_spans of lines).
+    Returns {"patches": [...], "edges": [...], "points": [...]}: a flat patch {"ring": [(x, z)], "dy", "n"} lies dy above the ground; a wall patch
+    {"a": (x, z), "b": (x, z), "h", "n": (nx, 0, nz), "front"} stands on the ground; an edge {"pts": [(x, z)], "ns": [(nx, nz)], "dy"} is a line with a
+    normal per point (pointing away from the street or the wall); a point {"p": (x, z), "dy", "n"}."""
+    if target not in KZ_TARGETS:
+        raise ValueError("A Key Zone target is one of %s, not %r" % (", ".join(KZ_TARGETS), target))
+    out = dict(patches=[], edges=[], points=[])
+    if not region.incl:
+        return out
+    bb, sw = region.bbox, float(ctx.get("sidewalk", 3.0))
+    lines = [g for g in ctx.get("lines", ()) if g["kind"] in ("road", "rail") and not g.get("elevated")]
+    if target in ("sidewalk", "road", "curb"):
+        spans = ctx.get("spans")
+        if spans is None:
+            spans = _road_spans(ctx.get("lines", ()), sw)
+        for g, n, cum, s0, s1, j0, j1 in spans:
+            w, L = g["width"], s1 - s0
+            steps = max(1, int(L / (2.0 if target == "curb" else 4.0)))
+            def at(s, off, g=g, cum=cum):  # the plan point off metres to the right of the direction of travel at arc length s
+                q, t = _at(g["pts"], cum, s)
+                return (q[0] - t[1] * off, q[1] + t[0] * off)
+            if target == "road":
+                for k in range(steps):
+                    a, b = s0 + L * k / steps, s0 + L * (k + 1) / steps
+                    ring = [at(a, w / 2 - .3), at(b, w / 2 - .3), at(b, -(w / 2 - .3)), at(a, -(w / 2 - .3))]
+                    if _kz_overlap(ring, bb):
+                        out["patches"].append(dict(ring=ring, dy=_road_lift(w), n=_kz_up()))
+                continue
+            for side in (1, -1):
+                if target == "sidewalk":
+                    for k in range(steps):
+                        a, b = s0 + L * k / steps, s0 + L * (k + 1) / steps
+                        ring = [at(a, side * w / 2), at(b, side * w / 2), at(b, side * (w / 2 + sw)), at(a, side * (w / 2 + sw))]
+                        if _kz_overlap(ring, bb):
+                            out["patches"].append(dict(ring=ring, dy=.2, n=_kz_up()))
+                else:
+                    pts, ns = [], []
+                    for k in range(steps + 1):
+                        s = s0 + L * k / steps
+                        t = _at(g["pts"], cum, s)[1]
+                        pts.append(at(s, side * (w / 2 + .15)))
+                        ns.append((-side * t[1], side * t[0]))
+                    if _kz_overlap(pts, bb):
+                        out["edges"].append(dict(pts=pts, ns=ns, dy=.2))
+    elif target == "railway":
+        for g in lines:
+            if g["kind"] != "rail":
+                continue
+            cum = [0.0]
+            for a, b in zip(g["pts"], g["pts"][1:]):
+                cum.append(cum[-1] + math.hypot(b[0] - a[0], b[2] - a[2]))
+            if cum[-1] < 1e-6:
+                continue
+            steps = max(1, int(cum[-1] / 3.0))
+            for side in (1, -1):
+                pts, ns = [], []
+                for k in range(steps + 1):
+                    q, t = _at(g["pts"], cum, cum[-1] * k / steps)
+                    off = side * (g["width"] / 2 + .5)
+                    pts.append((q[0] - t[1] * off, q[1] + t[0] * off))
+                    ns.append((-side * t[1], side * t[0]))
+                if _kz_overlap(pts, bb):
+                    out["edges"].append(dict(pts=pts, ns=ns, dy=.2))
+    elif target == "intersection":
+        at_ = {}
+        for g in lines:
+            if g["kind"] == "road":
+                for q in g["pts"]:
+                    at_.setdefault((round(q[0], 1), round(q[2], 1)), {})[g["id"]] = g["width"]
+        for (x, z), ws in at_.items():
+            if len(ws) >= 2:
+                r = max(ws.values()) / 2 + sw
+                ring = [(x - r, z - r), (x + r, z - r), (x + r, z + r), (x - r, z + r)]
+                if _kz_overlap(ring, bb, 0.0):
+                    out["patches"].append(dict(ring=ring, dy=.2, n=_kz_up()))
+    elif target == "terrain":
+        out["patches"] = [dict(ring=r, dy=0.0, n=_kz_up()) for r in region.incl]
+    else:  # rooftop, facade, entrance: the lots
+        for l in ctx.get("lots", ()):
+            box = l.get("box")
+            if not box or not _kz_overlap(box, bb, 0.0):
+                continue
+            h, c = float(l.get("h") or 12.0), l["c"]
+            if target == "rooftop":
+                out["patches"].append(dict(ring=[tuple(p) for p in box], dy=h, n=_kz_up()))
+            elif target == "entrance":
+                fn = (-l["n"][0], -l["n"][1])
+                out["points"].append(dict(p=(c[0] + fn[0] * l["d"] / 2, c[1] + fn[1] * l["d"] / 2), dy=0.0, n=(fn[0], 0.0, fn[1])))
+            else:
+                fn = (-l["n"][0], -l["n"][1])
+                for i in range(4):
+                    a, b = box[i - 1], box[i]
+                    m = ((a[0] + b[0]) / 2 - c[0], (a[1] + b[1]) / 2 - c[1])
+                    k = math.hypot(*m) or 1.0
+                    nx, nz = m[0] / k, m[1] / k
+                    out["patches"].append(dict(a=tuple(a), b=tuple(b), h=h, n=(nx, 0.0, nz), front=nx * fn[0] + nz * fn[1] > .9))
+    return out
+
+
+def _kz_noise(seed, x, z, size):
+    """Smooth value noise 0..1 on a lattice of `size` metres."""
+    u, v = x / size, z / size
+    i, j = math.floor(u), math.floor(v)
+    fu, fv = u - i, v - j
+    fu, fv = fu * fu * (3 - 2 * fu), fv * fv * (3 - 2 * fv)
+    h = lambda a, b: _rand(seed, "kzn%d,%d" % (a, b))
+    return (h(i, j) * (1 - fu) + h(i + 1, j) * fu) * (1 - fv) + (h(i, j + 1) * (1 - fu) + h(i + 1, j + 1) * fu) * fv
+
+
+def _kz_slope(gy, x, z):
+    """The ground slope in degrees at (x, z): central differences over 1 m."""
+    if gy is None:
+        return 0.0
+    return math.degrees(math.atan(math.hypot((gy(x + .5, z) - gy(x - .5, z)), (gy(x, z + .5) - gy(x, z - .5)))))
+
+
+def kz_scatter(layer, targets, region, seed, zone, gy=None, mask=None):
+    """1.39 Key Zones: the instances of one layer on `targets` (kz_targets) inside `region`:
+    [(id, x, y, z, yaw, scale, (pitch, roll))], ids "kz:<zone>:<layer>:<n>". The layer's own random stream draws a fixed number of values per
+    attempt, so more density only adds instances (the first ones keep their ids and places) and nothing depends on other layers. Modes:
+    procedural / surface (on the surface), brush (only where `mask` {"i,j": weight} on 1 m cells is above 0), mask (the painted weights, or
+    everything while nothing is painted, times noise, slope and height), line (spots along the target's edges). yaw is the facing angle
+    (the direction along +X turned about Y, as the street layers use, so library assets add LIB_YAW) plus the layer's yaw spread."""
+    L = kz_layer(**layer)
+    items = []
+    if not region.incl or L["density"] <= 0:
+        return items
+    rng = random.Random("%s:kz:%s:%s:%s" % (seed, zone, L["name"], L["seed"]))
+    mask, cap = mask or {}, min(L["budget"], KZ_MAX, L["count"] or KZ_MAX)
+    yaw_sp, tilt = math.radians(L["yaw"]), math.radians(L["tilt"])
+    prefix = "kz:%s:%s:" % (zone, L["name"])
+    ground = (lambda x, z: float(gy(x, z))) if gy else (lambda x, z: 0.0)
+
+    def weight(x, y, z):
+        w = region.weight(x, z)
+        if w <= 0 or not (L["hmin"] <= y <= L["hmax"]) or (L["slope"] < 90 and _kz_slope(gy, x, z) > L["slope"]):
+            return 0.0
+        if L["noise"] > 0:
+            w *= 1.0 - L["noise"] * (1.0 - _kz_noise(seed, x, z, L["noise_size"]))
+        if L["mode"] in ("brush", "mask"):
+            pw = mask.get("%d,%d" % (math.floor(x), math.floor(z)), 0.0)
+            if L["mode"] == "brush" or mask:
+                w *= pw
+        return w
+
+    def finish(n, x, y, z, face, d):
+        pitch, roll = (d[4] * 2 - 1) * tilt, (d[5] * 2 - 1) * tilt
+        items.append((prefix + str(n), x, y, z, face + (d[2] - .5) * yaw_sp, L["smin"] + (L["smax"] - L["smin"]) * d[3], (pitch, roll)))
+
+    if L["mode"] == "line":
+        sp = L["spacing"] if L["spacing"] > 0 else 2.0
+        n = 0
+        for e in targets.get("edges", ()):
+            cum = [0.0]
+            for a, b in zip(e["pts"], e["pts"][1:]):
+                cum.append(cum[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
+            s = sp / 2
+            while s < cum[-1] and len(items) < cap:
+                d = [rng.random() for _ in range(7)]  # accept, along, yaw, scale, pitch, roll, across
+                i = min(max(bisect.bisect_right(cum, s) - 1, 0), len(e["pts"]) - 2)
+                u = (s - cum[i]) / ((cum[i + 1] - cum[i]) or 1.0)
+                a, b, na, nb = e["pts"][i], e["pts"][i + 1], e["ns"][i], e["ns"][i + 1]
+                nx, nz = na[0] + (nb[0] - na[0]) * u, na[1] + (nb[1] - na[1]) * u
+                k = math.hypot(nx, nz) or 1.0
+                nx, nz = nx / k, nz / k
+                x = a[0] + (b[0] - a[0]) * u + nx * L["offset"] + (d[1] - .5) * L["jitter"] * sp * (b[0] - a[0]) / ((cum[i + 1] - cum[i]) or 1.0)
+                z = a[1] + (b[1] - a[1]) * u + nz * L["offset"] + (d[1] - .5) * L["jitter"] * sp * (b[1] - a[1]) / ((cum[i + 1] - cum[i]) or 1.0)
+                y = ground(x, z) + e.get("dy", 0.0)
+                if d[0] < min(1.0, L["density"]) * weight(x, y, z):
+                    finish(n, x, y, z, math.atan2(-nz, nx) if L["align"] else 0.0, d)
+                n += 1
+                s += sp
+        return items
+    pieces = []  # (area, kind, data): the surfaces to draw from
+    for p in targets.get("patches", ()):
+        a = abs(_area(p["ring"])) if "ring" in p else math.hypot(p["b"][0] - p["a"][0], p["b"][1] - p["a"][1]) * p["h"]
+        if a > 1e-6:
+            pieces.append((a, p))
+    for p in targets.get("points", ()):
+        pieces.append((1.0, p))
+    total = sum(a for a, _ in pieces)
+    if total <= 0:
+        return items
+    cumarea = []
+    for a, _ in pieces:
+        cumarea.append((cumarea[-1] if cumarea else 0.0) + a)
+    s_eff = L["spacing"] if L["spacing"] > 0 else 1.0
+    want = L["count"] or int(round(L["density"] * min(total, region.area or total) * .35 / (s_eff * s_eff)))
+    want = min(want, cap)
+    gap = max(L["spacing"], 2 * L["footprint"])
+    grid, accepted = {}, []
+
+    def free(x, z):
+        if gap <= 0:
+            return True
+        ci, cj = math.floor(x / gap), math.floor(z / gap)
+        return not any((x - q[0]) ** 2 + (z - q[1]) ** 2 < gap * gap for i in (-1, 0, 1) for j in (-1, 0, 1) for q in grid.get((ci + i, cj + j), ()))
+    # a fixed Count tries hard to place that many; a Density only draws about the count it implies, so a mask, noise, slope or the falloff thins it
+    for n in range(L["count"] * 12 + 24 if L["count"] else int(want * 1.5) + 8):
+        if len(items) >= want:
+            break
+        d = [rng.random() for _ in range(12)]  # patch, u, v, accept, yaw, scale, pitch, roll, clump, pick, radius, angle
+        a_, p = pieces[min(bisect.bisect_right(cumarea, d[0] * total), len(pieces) - 1)]
+        if "p" in p:  # an entrance point
+            x, z, y0, nrm = p["p"][0], p["p"][1], ground(*p["p"]) + p["dy"], p["n"]
+        elif "ring" in p:
+            r = p["ring"]
+            if len(r) == 4:
+                top = (r[0][0] + (r[1][0] - r[0][0]) * d[1], r[0][1] + (r[1][1] - r[0][1]) * d[1])
+                bot = (r[3][0] + (r[2][0] - r[3][0]) * d[1], r[3][1] + (r[2][1] - r[3][1]) * d[1])
+                x, z = top[0] + (bot[0] - top[0]) * d[2], top[1] + (bot[1] - top[1]) * d[2]
+            else:
+                xs, zs = [q[0] for q in r], [q[1] for q in r]
+                x, z = min(xs) + (max(xs) - min(xs)) * d[1], min(zs) + (max(zs) - min(zs)) * d[2]
+                if not _in_poly((x, z), r):
+                    continue
+            y0, nrm = ground(x, z) + p["dy"], p["n"]
+        else:  # a wall: a along b, v up
+            x, z = p["a"][0] + (p["b"][0] - p["a"][0]) * d[1], p["a"][1] + (p["b"][1] - p["a"][1]) * d[1]
+            y0, nrm = ground(x, z) + d[2] * p["h"], p["n"]
+        if d[8] < L["clump"] and accepted:  # a cluster: beside an instance already placed
+            q = accepted[min(int(d[9] * len(accepted)), len(accepted) - 1)]
+            ang, rad = d[11] * 2 * math.pi, d[10] * L["clump_size"] / 2
+            x, z = q[0] + math.cos(ang) * rad, q[1] + math.sin(ang) * rad
+        if L["offset"] and "ring" in p:
+            y0 += L["offset"]
+        elif L["offset"]:
+            x, z = x + nrm[0] * L["offset"], z + nrm[2] * L["offset"]
+        if not free(x, z) or d[3] >= weight(x, y0, z):
+            continue
+        accepted.append((x, z))
+        grid.setdefault((math.floor(x / gap) if gap > 0 else 0, math.floor(z / gap) if gap > 0 else 0), []).append((x, z))
+        finish(n, x, y0, z, math.atan2(-nrm[2], nrm[0]) if (L["align"] and nrm[1] < .5) else 0.0, d)
+    return items
+
+
+KZ_PROXY = dict(sidewalk="bench", road="manhole", curb="bollard", facade="cabinet", rooftop="ac", entrance="bollard", terrain="crate",
+                intersection="bollard", railway="cabinet")  # the built-in stand-in of a layer without Library assets (PROXY names)
+
+
+def kz_palette(layer, choice, specs):
+    """1.39 Key Zones: (model names, unknown names) of a layer's `assets` tokens: a model name, type:<target> (the Library assets of that Key
+    Zone type, deployed as kz_<type>), kind:<street kind> (Street Dressing: tree, car, person, bench, bin, hydrant, light, props) or
+    asset:<Library name, _ for anything but letters and digits> (that one deployed Library asset; section HUDs write it). Names
+    `specs` does not know are returned apart (a model missing on this PC), never placed."""
+    names, missing = set(), set()
+    for tok in re.split(r"[\s,;]+", layer["assets"]):
+        if tok:
+            got = (choice.get("kz_" + tok[5:], ()) if tok.startswith("type:") else choice.get(tok[5:], ()) if tok.startswith("kind:") else
+                   [n for n, s in specs.items() if isinstance(s, dict) and s.get("lib") == tok[6:]] or (tok,) if tok.startswith("asset:") else (tok,))
+            for n in got:
+                (names if n in specs else missing).add(n)
+    return sorted(names), sorted(missing)
+
+
+def kz_apply_edits(items, rec, gy=None):
+    """1.39 Key Zones: the hand edits `rec` (authored["keyzones"]["edits"][zone][layer]) on scattered `items` [(id, x, y, z, yaw, scale, lean)]:
+    returns [(id, x, y, z, yaw, scale, lean, model)] with model '' (the palette picks) unless an edit chose one. Order: erase, move / turn / scale
+    (xf), replace, stamps, pins. A pin keeps its placement whatever the scatter did, so it also wins over an erase."""
+    rec = rec or {}
+    ground = (lambda x, z: float(gy(x, z))) if gy else (lambda x, z: 0.0)
+    erase = set(rec.get("erase", ()))
+    out = [list(t) + [""] for t in items if t[0] not in erase]
+    for t in out:
+        e = (rec.get("xf") or {}).get(t[0])
+        if e:
+            x, z = e.get("x", t[1]), e.get("z", t[3])
+            t[2] += ground(x, z) - ground(t[1], t[3])  # the height above the ground stays
+            t[1], t[3] = x, z
+            t[4], t[5] = e.get("yaw", t[4]), e.get("s", t[5])
+        if t[0] in (rec.get("replace") or {}):
+            t[7] = rec["replace"][t[0]]
+    out = [tuple(t) for t in out]
+    out += [(s["id"], s["x"], ground(s["x"], s["z"]), s["z"], s["yaw"], s["s"], (0.0, 0.0), s.get("model", "")) for s in rec.get("stamp", ())]
+    pins = rec.get("pin") or {}
+    out = [t for t in out if t[0] not in pins] + [(i, p["x"], ground(p["x"], p["z"]), p["z"], p["yaw"], p["s"], (0.0, 0.0), p.get("model", ""))
+                                                    for i, p in sorted(pins.items())]
+    return out
+
+
+def _kz_decal_folder(P, name):
+    name = os.path.expanduser(os.path.expandvars(str(name or "").strip()))
+    return "" if not name else name if os.path.isabs(name) else os.path.join(str(P.get("kz_decal_dir") or ""), name).replace("\\", "/")
+
+
+def _keyzones(P, A, lines, lots, choice, specs, gy, skey):
+    """1.39 Key Zones: ({"kz:<zone>:<layer>": [(id, model, (x, y, z), yaw, (sx, sy, sz), lean)]}, meta), cached per layer on everything that
+    layer depends on (the street cache key, the zone's boundary, the layer's settings, its painted mask, its hand edits, its palette), so
+    editing one layer leaves every other layer's list (the same object) alone. meta: decals {layer key: {folder, size, res, name}}, missing
+    (model names the palette could not find), zones {id: {name, detail, overlap, priority}}, detail {layer key: Library Detail variant}."""
+    out, meta = {}, dict(decals={}, missing=[], zones={}, detail={}, ring={}, stale=[])
+    zones = [z for z in (P.get("kzones") or ()) if z.get("on", True)]
+    master, cdir = kz_master(P), str(P.get("kz_cache_dir") or "")
+    cache = _LOT_CACHE.setdefault("kz", {})
+    if not zones:
+        cache.clear()
+        _LOT_CACHE["kzkey"] = None
+        return out, meta
+    kz = A.get("keyzones") or {}
+    sw, live = float(P["sidewalk"]), set()
+    for z in zones:
+        zid = z["id"]
+        try:
+            zs = kz_zone(**{k: z[k] for k in KZ_ZONE if k in z})
+        except ValueError as exc:  # a value typed into the zone's parameters: the zone waits, the city still cooks
+            meta.setdefault("warnings", []).append("Key Zone %s skipped: %s" % (zid, exc))
+            continue
+        b = (kz.get("bounds") or {}).get(zid)
+        region = KZRegion(b, zs["falloff"])
+        if not region.incl:
+            continue
+        layers = []
+        for l in z.get("layers", ()):
+            try:
+                layers.append(kz_layer(**l))
+            except ValueError as exc:  # e.g. Scale Min above Scale Max, a decal on a facade: that layer waits
+                meta.setdefault("warnings", []).append("Key Zone %s layer %s skipped: %s" % (zid, l.get("name"), exc))
+        layers = [l for l in layers if l["solo"]] or layers
+        meta["zones"][zid] = dict(name=zs["name"] or zid, detail=zs["detail"], overlap=zs["overlap"], priority=zs["priority"],
+                                  targets=sorted({l["target"] for l in layers if l["on"]}), ring=repr(b))
+        meta["ring"][zid] = region
+        det = KZ_DETAIL[zs["detail"]]
+        vals = inherit(master, (kz.get("values") or {}).get(zid), VEG_AREA)
+        layers = [kz_layer_values(l, vals) for l in layers]
+        near = [l for l in lots if l.get("box") and _kz_overlap(l["box"], region.bbox, 0.0)]
+        lsig = tuple((l["id"], tuple(l["c"]), l["w"], l["d"], round(float(l.get("h") or 0), 2)) for l in near)
+        targets = {}
+        for L in layers:
+            if not L["on"]:
+                continue
+            lk = "kz:%s:%s" % (zid, L["name"])
+            live.add(lk)
+            mask = ((kz.get("masks") or {}).get(zid) or {}).get(L["name"])
+            rec = ((kz.get("edits") or {}).get(zid) or {}).get(L["name"])
+            pal, miss = kz_palette(L, choice, specs) if L["kind"] == "asset" else ([], [])
+            folder = _kz_decal_folder(P, L["decal"]) if L["kind"] == "decal" else ""
+            own = (repr(b), zs["falloff"], zs["detail"], repr(sorted(L.items())), repr(sorted((mask or {}).items())), repr(rec),
+                   tuple(pal), P["seed_dressing"], folder)  # what the layer itself is
+            ctx = (skey, lsig)  # the city around it: a saved zone keeps its dressing when this changes, and says so (stale)
+            key = ("saved", own) if zs["saved"] else (ctx, own)
+            hit = cache.get(lk)
+            keep = bool(zs["saved"] and cdir)  # a saved zone keeps its dressing; it is stale with no file yet, a layer changed since, or another city
+            ctxh = _kz_hash(ctx)
+            if hit and hit[0] == key:
+                items, old = hit[1], keep and (hit[5] or hit[4] != ctxh)
+            elif keep and (saved := kz_load(cdir, zid, L["name"], own)) is not None:
+                items, old = saved[0], saved[1] != ctxh
+                cache[lk] = (key, items, L["target"], own, saved[1], False)
+            else:
+                old = keep
+                if L["target"] not in targets:
+                    targets[L["target"]] = kz_targets(L["target"], region, dict(lines=lines, lots=near, sidewalk=sw))
+                got = kz_scatter(dict(L, budget=max(1, int(L["budget"] * det["budget"]))), targets[L["target"]], region, P["seed_dressing"], zid, gy, mask)
+                items = []
+                for iid, x, y, zz, yaw, s, lean, mdl in kz_apply_edits(got, rec, gy):
+                    if L["kind"] == "decal":
+                        items.append((iid, "kzdecal", (x, y, zz), yaw, (s * L["decal_size"], 1.0, s * L["decal_size"]), (0.0, 0.0)))
+                        continue
+                    mdl = mdl if mdl in specs else (pal[zlib.crc32(iid.encode()) % len(pal)] if pal else KZ_PROXY[L["target"]])
+                    items.append((iid, mdl, (x, y, zz), yaw + (LIB_YAW if isinstance(specs.get(mdl), dict) else 0.0), (s, s, s), lean))
+                cache[lk] = (key, items, L["target"], own, ctxh, keep)
+            if old:
+                meta["stale"].append(lk)
+            out[lk] = items
+            meta["detail"][lk] = P["library_detail"] if det["full"] else "bounds"
+            meta["missing"] += miss
+            if L["kind"] == "decal":
+                meta["decals"][lk] = dict(folder=folder, res=det["res"], size=L["decal_size"], name=L["decal"])
+    for lk in [k for k in cache if k not in live]:
+        del cache[lk]
+    meta["missing"] = sorted(set(meta["missing"]))
+    _LOT_CACHE["kzkey"] = tuple(sorted((lk, id(cache[lk][1])) for lk in live if lk in cache)) + tuple(sorted(meta["zones"].items(), key=str))
+    return out, meta
+
+
+def _decal_material(stage, path, folder, res, warn):
+    """1.39 Key Zones: the material of a decal set (the folder's albedo, opacity, roughness and normal maps, the scanned-surface layout of
+    surface_maps) on the texcoords of the decal quad. A folder without an albedo map gives a flat grey half transparent material and a
+    warning (never a crash)."""
+    maps = surface_maps(folder, res) if folder else {}
+    mat = UsdShade.Material.Define(stage, path)
+    mat.GetPrim().SetCustomDataByKey("displayColor", Gf.Vec3f(.3, .3, .3))
+    g = _MX(stage, path)
+    F, V2, V3, C3 = Sdf.ValueTypeNames.Float, Sdf.ValueTypeNames.Float2, Sdf.ValueTypeNames.Float3, Sdf.ValueTypeNames.Color3f
+    sh = UsdShade.Shader.Define(stage, path + "/surface")
+    sh.CreateIdAttr("ND_standard_surface_surfaceshader")
+    sh.CreateInput("base", F).Set(1.0)
+    sh.CreateInput("metalness", F).Set(0.0)
+    if "albedo" in maps:
+        tc = g.n("ND_texcoord_vector2", V2)
+        col = g.image(maps["albedo"], "color3", tc)
+        sh.CreateInput("base_color", C3).ConnectToSource(col.sh.ConnectableAPI(), col.name)
+        if "opacity" in maps:
+            op = g.n("ND_convert_float_color3", C3, **{"in": g.image(maps["opacity"], "float", tc)})
+            sh.CreateInput("opacity", C3).ConnectToSource(op.sh.ConnectableAPI(), op.name)
+        if "roughness" in maps:
+            rg = g.image(maps["roughness"], "float", tc)
+            sh.CreateInput("specular_roughness", F).ConnectToSource(rg.sh.ConnectableAPI(), rg.name)
+        if "normal" in maps:
+            nm = g.n("ND_normalmap", V3, **{"in": g.image(maps["normal"], "vector3", tc), "tangent": _K(Gf.Vec3f(1, 0, 0), V3)})
+            sh.CreateInput("normal", V3).ConnectToSource(nm.sh.ConnectableAPI(), nm.name)
+    else:
+        warn("Key Zone decal set %r has no albedo map: a flat grey decal stands in" % (folder,))
+        sh.CreateInput("base_color", C3).Set(Gf.Vec3f(.3, .3, .3))
+        sh.CreateInput("opacity", C3).Set(Gf.Vec3f(.5, .5, .5))
+    mat.CreateSurfaceOutput("mtlx").ConnectToSource(sh.ConnectableAPI(), "out")
+    return mat
+
+
+def _author_decals(stage, path, items, info, warn):
+    """1.39 Key Zones: one PointInstancer of unit decal quads (1 m, lying in XZ, lifted 1.5 cm) at `path`, its material the decal set's."""
+    proto = path + "/Prototypes/decal"
+    _mesh(stage, proto, [(-.5, .015, -.5), (.5, .015, -.5), (.5, .015, .5), (-.5, .015, .5)], [4], [0, 3, 2, 1])
+    pv = UsdGeom.PrimvarsAPI(stage.GetPrimAtPath(proto)).CreatePrimvar("st", Sdf.ValueTypeNames.TexCoord2fArray, UsdGeom.Tokens.vertex)
+    pv.Set([(0, 1), (1, 1), (1, 0), (0, 0)])
+    mp = path + "/Looks/decal"
+    _decal_material(stage, mp, info["folder"], info["res"], warn)
+    UsdShade.MaterialBindingAPI.Apply(stage.GetPrimAtPath(proto)).Bind(UsdShade.Material(stage.GetPrimAtPath(mp)))
+    pr = _instancer(stage, path, [proto], [(i, 0, q, y, s, *lean) for i, _k, q, y, s, *lean in items], pad=10.0)
+    pr.CreateAttribute("metropolaris:decal", Sdf.ValueTypeNames.String).Set(info.get("name") or info["folder"])
+    return pr
+
+
+def kz_master(P):
+    """1.39: the Master {density, scale, seed} every zone inherits unless it has its own (Local / Locked) value: the Master group of the
+    Key Zones tab (km_*) while Master is on, the neutral values (1, 1, 0) otherwise."""
+    return {k: (P.get("km_" + k, VEG_AREA[k][0]) if P.get("kz_master_on") else VEG_AREA[k][0]) for k in VEG_AREA}
+
+
+def kz_layer_values(L, vals):
+    """1.39: layer settings `L` with a zone's resolved values ({key: (value, state)} from inherit): density and scale multiplied, seed
+    offset added, kept inside the layer ranges. The same dict when the values are neutral."""
+    d, s, sd = vals["density"][0], vals["scale"][0], int(vals["seed"][0])
+    if d == 1 and s == 1 and not sd:
+        return L
+    cl = lambda k, v: min(max(v, KZ_RANGE[k][0]), KZ_RANGE[k][1])
+    return dict(L, density=cl("density", L["density"] * d), smin=cl("smin", L["smin"] * s), smax=cl("smax", L["smax"] * s),
+                seed=int(cl("seed", int(L["seed"]) + sd)))
+
+
+# 1.39 overlap: what a zone set to Replace takes out of the city, by the target its layers dress (street layer names of the city)
+KZ_REPLACES = dict(sidewalk=("furniture", "trees", "lights", "people", "micro", "utilities"), road=("vehicles", "roaddetail", "weathering", "signals"),
+                   curb=("furniture", "micro", "promenade"), intersection=("signals", "lights"), railway=("signals", "utilities"),
+                   terrain=("trees",))
+
+
+def kz_overlap_filter(street, zones, regions):
+    """1.39 Key Zones overlap: `street` ({layer: items}) with what zones set to Replace / Exclude take out inside their region
+    (regions {zone: KZRegion}; zones {zone: {overlap, priority, targets}}): Replace the city layers that match the zone's layer targets
+    (KZ_REPLACES), Exclude every city asset layer (not lines or paint). Both also take out the Key Zone layers of zones with a lower
+    priority. Add removes nothing. The Key Zone layers of the zone itself, Plantings (veg:) and equal or higher priorities stay."""
+    cut = {z: v for z, v in zones.items() if v["overlap"] in ("replace", "exclude") and z in regions}
+    if not cut:
+        return street
+    out = {}
+    for layer, items in street.items():
+        zone = layer.split(":")[1] if layer.startswith("kz:") else None
+        lay = [z for z, v in cut.items() if z != zone and (
+            (zone is not None and zones[zone]["priority"] < v["priority"]) or
+            (zone is None and not layer.startswith("veg:") and layer not in NOT_ASSETS and
+             (v["overlap"] == "exclude" or layer in {l for t in v["targets"] for l in KZ_REPLACES.get(t, ())})))]
+        out[layer] = [it for it in items if not any(regions[z].contains(it[2][0], it[2][2]) for z in lay)] if lay and items else items
+    return out
+
+
+def _kz_hash(key):
+    return hashlib.sha1(repr(key).encode("utf-8")).hexdigest()[:16]
+
+
+def kz_save(cdir, zone):
+    """1.39 Save Zone: write the dressed layers of `zone` from the last build to <cdir>/<zone>/<layer>.json (the layer's items, a hash of its
+    own settings and one of the city it was dressed in). A saved zone (its `saved` setting on) then loads these instead of scattering,
+    and says so when the layer or the city changed since (kz_stale). Returns the folder; ValueError without a folder or dressed layers."""
+    cache = _LOT_CACHE.get("kz") or {}
+    layers = {lk: v for lk, v in cache.items() if lk.startswith("kz:%s:" % zone)}
+    if not cdir or not layers:
+        raise ValueError("Nothing to save: cook the city with the zone on and a Key Zone cache folder set")
+    base = "%s/%s" % (str(cdir).replace("\\", "/").rstrip("/"), zone)
+    os.makedirs(base, exist_ok=True)
+    for lk, (key, items, target, own, ctxh, _nofile) in layers.items():
+        doc = dict(version=1, own=_kz_hash(own), ctx=ctxh, target=target,
+                   items=[[i, mdl, list(q), yaw, list(s), list(lean)] for i, mdl, q, yaw, s, lean in items])
+        with open("%s/%s.json" % (base, lk.split(":", 2)[2]), "w", encoding="utf-8") as fh:
+            json.dump(doc, fh)
+        cache[lk] = (key, items, target, own, ctxh, False)
+    return base
+
+
+def kz_load(cdir, zone, layer, own):
+    """1.39: (items, city hash) of a saved layer whose own settings still hash to `own`; None for no file, a changed layer or a file that
+    does not read."""
+    path = "%s/%s/%s.json" % (str(cdir).replace("\\", "/").rstrip("/"), zone, layer)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        if doc.get("version") != 1 or doc["own"] != _kz_hash(own):
+            return None
+        return [(i, mdl, tuple(q), yaw, tuple(s), tuple(lean)) for i, mdl, q, yaw, s, lean in doc["items"]], doc["ctx"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+# ----- 1.39 Templates: a layer or a whole zone kept as a JSON file (name_v001.json ...) and applied to other zones as an independent copy
+KZ_TPL_ZONE = ("type", "detail", "overlap", "priority", "falloff")  # a zone template's settings: never the name, id, boundary, masks or edits
+
+
+def kz_template_write(folder, doc):
+    """1.39: write template `doc` (kz_template_doc) to <folder>/<name>_v###.json, the next free number; returns the path."""
+    os.makedirs(folder, exist_ok=True)
+    stem = re.sub(r"[^\w .-]", "_", str(doc["name"])).strip() or "template"
+    n = 1 + max([int(m_.group(1)) for f in os.listdir(folder) for m_ in [re.match(r"^%s_v(\d{3})\.json$" % re.escape(stem), f)] if m_] or [0])
+    path = "%s/%s_v%03d.json" % (str(folder).replace("\\", "/").rstrip("/"), stem, n)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, indent=1, sort_keys=True)
+    return path
+
+
+def kz_template_doc(zones, kind, zone, layer=None, name="", values=None):
+    """1.39 Promote To Template: the template of one layer (kind 'layer': settings and palette) or a whole zone (kind 'zone': its type,
+    detail, overlap, priority, falloff, layers and Master values `values` {"v", "lock"}). Settings only: never boundary, masks or edits.
+    ValueError for an unknown zone or layer."""
+    z = next((z for z in zones if z.get("id") == zone), None)
+    if z is None:
+        raise ValueError("No Key Zone %s" % (zone,))
+    if kind == "layer":
+        L = next((kz_layer(**l) for l in z.get("layers", ()) if l.get("name") == layer), None)
+        if L is None:
+            raise ValueError("Key Zone %s has no layer %r" % (zone, layer))
+        return dict(metropolaris_kz_template=1, kind="layer", name=name or L["name"], layer=L)
+    if kind != "zone":
+        raise ValueError("A template is a layer or a zone, not %r" % (kind,))
+    zs = kz_zone(**{k: z[k] for k in KZ_ZONE if k in z})
+    return dict(metropolaris_kz_template=1, kind="zone", name=name or zs["name"] or zone, zone={k: zs[k] for k in KZ_TPL_ZONE},
+                layers=[kz_layer(**l) for l in z.get("layers", ())], values=json.loads(json.dumps(values or {"v": {}, "lock": []})))
+
+
+def kz_template_apply(doc, zones, zone):
+    """1.39 Apply Template: (zones with the template applied to `zone`, the zone's Master values record or None), without writing
+    anything (a preview is this result, not saved). A layer template adds its layer (a name that exists gets ' 2', ' 3' ...); a zone
+    template replaces the zone's type, detail, overlap, priority, falloff and layers and gives the Master values it carries. The result is
+    an independent copy: nothing of it is shared with the template or with the other zones. ValueError for a document that is not a
+    template or a missing zone."""
+    if not isinstance(doc, dict) or doc.get("metropolaris_kz_template") != 1 or doc.get("kind") not in ("layer", "zone"):
+        raise ValueError("Not a Metropolaris Key Zone template")
+    out = json.loads(json.dumps([dict(z, layers=list(z.get("layers", ()))) for z in zones]))
+    z = next((z for z in out if z.get("id") == zone), None)
+    if z is None:
+        raise ValueError("No Key Zone %s" % (zone,))
+    values = None
+    if doc["kind"] == "layer":
+        L = kz_layer(**doc["layer"])
+        names = {l.get("name") for l in z["layers"]}
+        base, n = L["name"], 1
+        while L["name"] in names:
+            n += 1
+            L["name"] = "%s %d" % (base, n)
+        z["layers"].append(L)
+    else:
+        z.update({k: v for k, v in kz_zone(**doc["zone"]).items() if k in KZ_TPL_ZONE})
+        keep = {l["name"]: l for l in z.get("layers", ()) if l.get("lock")}  # a Locked layer is not replaced: it keeps its place, or goes last
+        z["layers"] = [keep.pop(l.get("name"), None) or kz_layer(**l) for l in doc["layers"]] + list(keep.values())
+        values = json.loads(json.dumps(doc.get("values") or {"v": {}, "lock": []}))
+    return out, values
+
+
+def kz_camera_region(stage, cam_path, f1, f2, max_dist=150.0):
+    """1.39 Camera zone: the ring [[x, z], ...] on the ground (y = 0) the camera sees over frames f1..f2 (shot_cameras samples), at most
+    `max_dist` metres out: the convex hull of the camera's own spot and where each corner of its view meets the ground (a corner above the
+    horizon is taken `max_dist` out). None when no corner of any frame looks down, or the footprint has no area. ValueError for a missing camera."""
+    pts, down = [], False
+    for cm in shot_cameras(stage, cam_path, f1, f2):
+        inv = np.linalg.inv(cm["view"])
+        eye = cm["eye"]
+        pts.append((eye[0], eye[2]))
+        for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+            d = np.array([sx * cm["hx"], sy * cm["hy"], -1.0, 0.0]) @ inv  # the corner's direction in the world (row-vector matrices)
+            h = math.hypot(d[0], d[2])
+            if h < 1e-9:
+                continue
+            if d[1] < -1e-9 and eye[1] > 0:
+                down, t = True, min(eye[1] / -d[1], max_dist / h)
+            else:
+                t = max_dist / h  # level or upward: out to the cap
+            pts.append((eye[0] + d[0] * t, eye[2] + d[2] * t))
+    hull = _convex_hull(pts) if down else []
+    return [list(p) for p in hull] if len(hull) >= 3 and abs(_area(hull)) > 1.0 else None
+
+def _convex_hull(pts):
+    p = sorted(set((round(float(x), 3), round(float(z), 3)) for x, z in pts))
+    if len(p) < 3:
+        return p
+    cross = lambda o, a, b: (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lo, up = [], []
+    for q in p:
+        while len(lo) >= 2 and cross(lo[-2], lo[-1], q) <= 0:
+            lo.pop()
+        lo.append(q)
+    for q in reversed(p):
+        while len(up) >= 2 and cross(up[-2], up[-1], q) <= 0:
+            up.pop()
+        up.append(q)
+    return lo[:-1] + up[:-1]
+
+
+def _kz_apply_rule(doc, A, zones, zid):
+    """One template onto one zone, Master values included; a layer template replaces the zone's layer of that name."""
+    if doc.get("kind") == "layer":
+        z = next(z for z in zones if z["id"] == zid)
+        z["layers"] = [l for l in z.get("layers", ()) if l.get("name") != doc["layer"].get("name") or l.get("lock")]
+    zones, values = kz_template_apply(doc, zones, zid)
+    if values is not None:
+        authored_kz_values(A, [zid], "reset")
+        for op, pick in (("set", lambda k: k not in values["lock"]), ("lock", lambda k: k in values["lock"])):
+            got = {k: v for k, v in values["v"].items() if pick(k)}
+            if got:
+                authored_kz_values(A, [zid], op, got)
+    return zones
+
+
+def kz_rules_apply(stage, A, zones, rules, cams, f1=1.0, f2=1.0, max_dist=150.0):
+    """1.39 Rules: apply each rule {template: a template doc, scope: 'all' | 'camera:<name>' | 'type:<zone type>', mode: 'create' | 'update'}
+    and return (A, zones, made). camera:<name> (all: every camera of `cams` {name: prim path}) dresses the ground that camera sees (a
+    Key Zone made from kz_camera_region, source 'camera') with the template; a camera zone that exists is refreshed (update; create adds
+    only when there is none), one that looks at no ground makes no zone. type:<t> applies the template to every zone of that type. A
+    Locked zone (`lock`) is never changed. `made`: the ids of the zones created or refreshed."""
+    zones = json.loads(json.dumps(zones))
+    bounds = lambda zid: ((A.get("keyzones") or {}).get("bounds") or {}).get(zid) or {}
+    made = []
+    for rule in rules:
+        doc, scope = rule["template"], str(rule.get("scope", "all"))
+        if scope.startswith("type:"):
+            for zid in [z["id"] for z in zones if z.get("type", "custom") == scope[5:] and not z.get("lock")]:
+                zones = _kz_apply_rule(doc, A, zones, zid)
+                made.append(zid)
+            continue
+        names = sorted(cams) if scope == "all" else [scope[7:]] if scope.startswith("camera:") and scope[7:] in cams else []
+        for nm in names:
+            ref = cams[nm]
+            have = next((z for z in zones if bounds(z["id"]).get("source") == "camera" and bounds(z["id"]).get("ref") == ref), None)
+            ring = kz_camera_region(stage, ref, f1, f2, max_dist)
+            if ring is None or (have is not None and (have.get("lock") or rule.get("mode", "update") == "create")):
+                continue
+            if have is None:
+                have = dict(id=kz_next_id(A, [z["id"] for z in zones]), name="Camera " + nm, layers=[])
+                zones.append(have)
+            authored_kz_bounds(A, have["id"], incl=ring, source="camera", ref=ref)
+            zones = _kz_apply_rule(doc, A, zones, have["id"])
+            made.append(have["id"])
+    return A, zones, made
+
+# ----- 1.39 Key Zones tab: the zones as HDA parameters (multiparm kzones, nested kzl_count#), the buttons, and the helpers of the viewer tool
+KZ_ZONE_KEYS = ("name", "type", "on", "detail", "overlap", "priority", "falloff", "saved", "lock")
+KZ_BOOLS, KZ_STRINGS = ("on", "align", "solo", "lock"), ("name", "assets", "decal")
+
+
+def kzones_of(node):
+    """1.39: the Key Zones of a city node's Key Zones tab: [{id, name, type, on, detail, overlap, priority, falloff, saved, lock,
+    layers: [KZ_LAYER dicts]}] (zones and layers that are off included)."""
+    out = []
+    for i in range(1, node.evalParm("kzones") + 1):
+        layers, seen = [], set()
+        for j in range(1, node.evalParm("kzl_count%d" % i) + 1):
+            g = lambda k: node.parm("kzl_%s%d_%d" % (k, i, j))
+            L = {k: (g(k).evalAsString() if k in KZ_STRINGS + ("kind", "target", "mode") else bool(g(k).eval()) if k in KZ_BOOLS else g(k).eval())
+                 for k in KZ_LAYER if g(k) is not None}
+            base = re.sub(r"[:/\\]", "_", str(L.get("name", "")).strip()) or "layer"  # a name is an id and a prim name: clean, and one per layer
+            name, n = base, 1
+            while re.sub(r"\W", "_", name).lower() in seen:  # a second layer added with + starts as "layer" too
+                n += 1
+                name = "%s %d" % (base, n)
+            seen.add(re.sub(r"\W", "_", name).lower())
+            layers.append(dict(L, name=name))
+        z = {k: (node.parm("kz_%s%d" % (k, i)).evalAsString() if k in ("name", "type", "detail", "overlap") else bool(node.parm("kz_%s%d" % (k, i)).eval()) if k in ("on", "saved", "lock") else node.parm("kz_%s%d" % (k, i)).eval())
+             for k in KZ_ZONE_KEYS if node.parm("kz_%s%d" % (k, i)) is not None}
+        out.append(dict(z, id=node.evalParm("kz_id%d" % i), layers=layers))
+    return out
+
+
+def _kz_index(parm):
+    return int(re.search(r"(\d+)$", parm.name()).group(1))
+
+
+def kz_zone_write(node, i, z):
+    """1.39: write zone dict `z` into instance `i` (1-based) of the node's zones, adding the instance when it is the next one; only the
+    parameters that differ are set, so an unchanged zone does not cook again."""
+    if i > node.evalParm("kzones"):
+        node.parm("kzones").set(i)
+    put = lambda p, v: p.set(v) if p is not None and (p.evalAsString() if isinstance(v, str) else p.eval()) != v else None
+    put(node.parm("kz_id%d" % i), z["id"])
+    for k in KZ_ZONE_KEYS:
+        if k in z:
+            put(node.parm("kz_%s%d" % (k, i)), z[k] if isinstance(z[k], (str, float)) else int(z[k]))
+    put(node.parm("kzl_count%d" % i), len(z.get("layers", ())))
+    for j, L in enumerate(z.get("layers", ()), 1):
+        L = dict(KZ_LAYER, **L)
+        for k, v in L.items():
+            put(node.parm("kzl_%s%d_%d" % (k, i, j)), v if isinstance(v, (str, float)) else int(v))
+
+
+def kz_zone_menu(node):
+    """1.39: the Zone menu: token = id, label = id and name."""
+    out = []
+    for z in kzones_of(node):
+        out += [z["id"], "%s  %s" % (z["id"], z["name"] or "(unnamed)")]
+    return out or ["", "(add a zone first)"]
+
+
+def kz_layer_menu(node):
+    """1.39: the layers of the selected zone (the viewer tool's Layer menu)."""
+    z = next((z for z in kzones_of(node) if z["id"] == node.evalParm("kz_sel")), None)
+    out = []
+    for L in (z or {}).get("layers", ()):
+        out += [L["name"], L["name"]]
+    return out or ["", "(no layers)"]
+
+
+def kz_zone_add(node, preset="custom", name="", group=True):
+    """1.39 Add Zone: a new zone with the layer stack of `preset` (KZ_TYPES); returns its id. The zone has no boundary yet: draw one in
+    the Key Zone tool (K) or pick buildings, a street or a camera."""
+    import hou
+    if preset not in KZ_TYPES:
+        raise ValueError("Key Zone type is one of %s, not %r" % (", ".join(KZ_TYPES), preset))
+    A = authored_load(node.evalParm("authored"))
+    zones = kzones_of(node)
+    zid = kz_next_id(A, [z["id"] for z in zones])
+    z = dict(kz_zone(name=name or "Zone %s" % zid[3:], type=preset), id=zid, layers=[kz_layer(**l) for l in KZ_TYPES[preset]])
+    with hou.undos.group("Metropolaris Add Key Zone") if group else _null():
+        kz_zone_write(node, len(zones) + 1, z)
+        node.parm("kz_sel").set(zid)
+    return zid
+
+
+class _null:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def kz_zone_remove(node, parm):
+    """1.39 Remove Zone (the button of zone N): the zone, its boundary, masks, hand edits and values. One undo step."""
+    import hou
+    i = _kz_index(parm)
+    z = kzones_of(node)[i - 1]
+    with hou.undos.group("Metropolaris Remove Key Zone"):
+        a = authored_load(node.evalParm("authored"))
+        authored_kz_remove(a, z["id"])
+        text = authored_dump(a)
+        if text != node.evalParm("authored"):
+            node.parm("authored").set(text)
+        node.parm("kzones").removeMultiParmInstance(i - 1)
+        if node.evalParm("kz_sel") == z["id"]:
+            node.parm("kz_sel").set("")
+    return "%s removed" % (z["name"] or z["id"])
+
+
+def kz_zone_duplicate(node, parm):
+    """1.39 Duplicate Zone: a new zone with the settings and layers of zone N (no boundary: draw one). Returns a message."""
+    i = _kz_index(parm)
+    z = kzones_of(node)[i - 1]
+    a = authored_load(node.evalParm("authored"))
+    zid = kz_next_id(a, [x["id"] for x in kzones_of(node)])
+    import hou
+    with hou.undos.group("Metropolaris Duplicate Key Zone"):
+        kz_zone_write(node, node.evalParm("kzones") + 1, dict(z, id=zid, name=(z["name"] or z["id"]) + " Copy", saved=False))
+        node.parm("kz_sel").set(zid)
+    return "%s made from %s: give it a boundary" % (zid, z["id"])
+
+
+def kz_zone_save(node, parm):
+    """1.39 Save Zone (the button of zone N): write its dressed layers to the Key Zone cache folder and turn Saved on, so the dressing
+    stays as it is and loads without scattering. Returns a message."""
+    import hou
+    i = _kz_index(parm)
+    z = kzones_of(node)[i - 1]
+    node.cook(force=False)
+    try:
+        base = kz_save(node.evalParm("kz_cache_dir"), z["id"])
+    except ValueError as exc:
+        return str(exc)
+    with hou.undos.group("Metropolaris Save Key Zone"):
+        node.parm("kz_saved%d" % i).set(1)
+    return "%s saved to %s" % (z["name"] or z["id"], base)
+
+
+def kz_zone_regen(node, parm):
+    """1.39 Regenerate (the button of zone N): another seed on every layer (+1), so the zone dresses differently; hand edits stay (by id)."""
+    import hou
+    i = _kz_index(parm)
+    zid = kzones_of(node)[i - 1]["id"]
+    if node.evalParm("kz_lock%d" % i):
+        return "%s is Locked: Regenerate leaves it alone" % zid
+    with hou.undos.group("Metropolaris Regenerate Key Zone"):
+        todo = [j for j in range(1, node.evalParm("kzl_count%d" % i) + 1) if not node.evalParm("kzl_lock%d_%d" % (i, j))]
+        for j in todo:
+            p = node.parm("kzl_seed%d_%d" % (i, j))
+            p.set(min(int(p.eval()) + 1, KZ_RANGE["seed"][1]))
+    return "%s regenerated (seed + 1 on %d layers; stamps and pins stay, erased or moved items follow the new ids)" % (zid, len(todo))
+
+
+def kz_template_menu(node):
+    """1.39: the template files of the Key Zone templates folder: token = file name, label = its name."""
+    d = node.evalParm("kz_tpl_dir").replace("\\", "/").rstrip("/")
+    out = []
+    for f in sorted(os.listdir(d)) if os.path.isdir(d) else ():
+        if f.lower().endswith(".json"):
+            out += [f, f[:-5]]
+    return out or ["", "(no templates yet)"]
+
+
+def kz_template_promote_button(node, parm, kind):
+    """1.39 Promote Layer / Zone To Template (buttons of zone N): save the zone's layer named in Layer (kind 'layer') or the whole zone
+    (kind 'zone': settings, layers and Master values) as <name>_v###.json in the templates folder. Returns a message."""
+    i = _kz_index(parm)
+    zones = kzones_of(node)
+    z = zones[i - 1]
+    A = authored_load(node.evalParm("authored"))
+    try:
+        names = [l["name"] for l in z["layers"]]
+        layer = node.evalParm("ia_kz_layer") if node.evalParm("ia_kz_layer") in names else (names[0] if names else None)  # the tool's layer is of the selected zone
+        doc = kz_template_doc(zones, kind, z["id"], layer, values=((A.get("keyzones") or {}).get("values") or {}).get(z["id"]))
+        path = kz_template_write(node.evalParm("kz_tpl_dir").replace("\\", "/"), doc)
+    except ValueError as exc:
+        return str(exc)
+    node.parm("kz_tpl").set(os.path.basename(path))
+    return "Saved template %s (%s): apply it under Templates" % (os.path.basename(path), kind)
+
+
+def kz_template_apply_button(node, parm, preview=False):
+    """1.39 Apply Template / Preview Template (buttons of zone N): the template of the Template menu applied to the zone as an independent
+    copy. Preview changes nothing and says what the zone would have. One undo step."""
+    import hou
+    i = _kz_index(parm)
+    fname = node.parm("kz_tpl").evalAsString()
+    path = "%s/%s" % (node.evalParm("kz_tpl_dir").replace("\\", "/").rstrip("/"), fname)
+    if not fname or not os.path.isfile(path):
+        return "Choose a template first (Promote Layer / Zone To Template makes one)"
+    zones = kzones_of(node)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            out, values = kz_template_apply(json.load(fh), zones, zones[i - 1]["id"])
+    except (ValueError, KeyError, TypeError, OSError) as exc:
+        return "%s is not a Metropolaris Key Zone template (%s)" % (fname, exc)
+    z = out[i - 1]
+    if zones[i - 1].get("lock"):
+        return "%s is Locked: templates leave it alone" % z["id"]
+    say = "%s: %s" % (z["id"], ", ".join(L["name"] for L in z["layers"]) or "no layers")
+    if preview:
+        return "Preview, nothing changed. %s" % say
+    with hou.undos.group("Metropolaris Apply Key Zone Template"):
+        kz_zone_write(node, i, z)
+        if values is not None:
+            A = authored_load(node.evalParm("authored"))
+            authored_kz_values(A, [z["id"]], "reset")
+            for op, pick in (("set", lambda k: k not in values["lock"]), ("lock", lambda k: k in values["lock"])):
+                got = {k: v for k, v in values["v"].items() if pick(k)}
+                if got:
+                    authored_kz_values(A, [z["id"]], op, got)
+            node.parm("authored").set(authored_dump(A))
+    return "Applied %s. %s" % (fname, say)
+
+
+def kz_rule_scope_menu(node):
+    """1.39: the scopes a rule can have: every Site camera, one camera, or one zone type."""
+    cams = authored_load(node.evalParm("authored")).get("site", {}).get("cameras", [])
+    out = ["all", "All cameras"] + sum([["camera:" + c["name"], "Camera: " + c["name"]] for c in cams], [])
+    return out + sum([["type:" + t, "Zone type: " + t] for t in KZ_TYPES], [])
+
+
+def kz_rules_button(node):
+    """1.39 Apply Rules: each rule (scope, template, mode) of the Rules table applied, in order: camera zones made or refreshed from the
+    ground each Site camera sees (the playbar's frames), zones of a type dressed with a template. A Locked zone stays. One undo step.
+    Returns a message."""
+    import hou
+    folder = node.evalParm("kz_tpl_dir").replace("\\", "/").rstrip("/")
+    rules = []
+    for r in range(1, node.evalParm("kz_rules") + 1):
+        f = node.parm("kzr_template%d" % r).evalAsString()
+        if f and os.path.isfile("%s/%s" % (folder, f)):
+            with open("%s/%s" % (folder, f), encoding="utf-8") as fh:
+                rules.append(dict(template=json.load(fh), scope=node.parm("kzr_scope%d" % r).evalAsString(),
+                                  mode=node.parm("kzr_mode%d" % r).evalAsString()))
+    if not rules:
+        return "Add a rule with a template first"
+    a = authored_load(node.evalParm("authored"))
+    top = atmo_top(node)
+    cams = {c["name"]: "%s/Cameras/%s" % (top, shot_prim_name(c["name"])) for c in a.get("site", {}).get("cameras", [])}
+    f1, f2 = hou.playbar.frameRange()
+    node.cook(force=False)
+    try:
+        a, zones, made = kz_rules_apply(node.stage(), a, kzones_of(node), rules, cams, f1, f2)
+    except (ValueError, KeyError) as exc:
+        return "Rules: %s" % exc
+    with hou.undos.group("Metropolaris Key Zone Rules"):
+        for i, z in enumerate(zones, 1):
+            kz_zone_write(node, i, z)
+        node.parm("authored").set(authored_dump(a))
+    return "%d zones made or refreshed by the rules" % len(set(made)) if made else "The rules changed nothing (no camera sees the ground, or the zones are Locked)"
+
+
+# viewer-tool helpers (pure): the Key Zone tool (city_state.py, key K) calls these with points it collected
+def kz_zone_at(a, x, z, ids=None):
+    """1.39: the id of the smallest zone of the authored data whose boundary holds the point, or None. `ids`: only these zones count (the
+    node's zones: a boundary left behind by a zone removed in the multiparm cannot be picked)."""
+    best = None
+    for zid, b in ((a.get("keyzones") or {}).get("bounds") or {}).items():
+        if ids is not None and zid not in ids:
+            continue
+        r = KZRegion(b)
+        if r.contains(x, z) and (best is None or r.area < best[1]):
+            best = (zid, r.area)
+    return best[0] if best else None
+
+
+def kz_ring_clean(points, min_step=1.0):
+    """1.39: a clean boundary ring [[x, z], ...] from the points of a drawn stroke or clicks: points closer than `min_step` to the last
+    one and the closing duplicate dropped, rounded to 1 cm. ValueError for fewer than three points or an area under 4 m2."""
+    out = []
+    for p in points:
+        q = (round(float(p[0]), 2), round(float(p[1]), 2))
+        if not out or math.hypot(q[0] - out[-1][0], q[1] - out[-1][1]) >= min_step:
+            out.append(q)
+    while len(out) > 1 and math.hypot(out[0][0] - out[-1][0], out[0][1] - out[-1][1]) < min_step:
+        out.pop()
+    if len(out) < 3 or abs(_area(out)) < 4.0:
+        raise ValueError("A Key Zone boundary needs three points around at least 4 m2")
+    return [list(q) for q in out]
+
+
+def kz_brush_cells(x, z, radius, weight=1.0, hardness=.5):
+    """1.39: the mask cells {"i,j": weight} of a round brush at (x, z) on 1 m cells: full weight inside `hardness` x radius, falling to 0 at
+    the radius. Weights are rounded to 1/100 (authored_kz_mask keeps 3 places)."""
+    r = max(float(radius), .5)
+    out = {}
+    for i in range(int(math.floor(x - r)), int(math.floor(x + r)) + 1):
+        for j in range(int(math.floor(z - r)), int(math.floor(z + r)) + 1):
+            d = math.hypot(i + .5 - x, j + .5 - z)
+            if d <= r:
+                t = 1.0 if d <= r * hardness else (r - d) / (r * (1 - hardness) or 1.0)
+                w = round(max(min(float(weight) * t, 1.0), 0.0), 2)
+                if w > 0:
+                    out["%d,%d" % (i, j)] = w
+    return out
+
+
+def kz_instance_near(layer, x, z, reach=1.5):
+    """1.39: the id of the instance of Key Zone layer `layer` ("kz:<zone>:<layer>") of the last build nearest (x, z) within `reach` m, or None."""
+    best = None
+    for it in _kz_items(layer):
+        d = math.hypot(it[2][0] - x, it[2][2] - z)
+        if d <= reach and (best is None or d < best[0]):
+            best = (d, it[0])
+    return best[1] if best else None
+
+
+def _kz_items(layer):
+    """1.39: the items of Key Zone layer `layer` ("kz:<zone>:<layer>") of the last build."""
+    return list(((_LOT_CACHE.get("kz") or {}).get(layer) or (0, []))[1])
+
+
 def _asset_arrays():
     """{layer: (ids, positions (n, 3))} of the street items of the last build, before anything was removed or thinned."""
     street = _LOT_CACHE.get("street") or {}
-    veg = _LOT_CACHE.get("veg_items") or {}  # 1.37 Vegetation
-    key = (id(street), id(veg))
+    veg = dict(_LOT_CACHE.get("veg_items") or {})  # 1.37 Vegetation; 1.39 the Key Zone layers
+    veg.update({k: v[1] for k, v in (_LOT_CACHE.get("kz") or {}).items()})
+    key = (id(street), tuple((k, id(v)) for k, v in sorted(veg.items())))
     if _ASSET_CACHE.get("key") != key:
         out = {}
         for layer, items in list(street.items()) + list(veg.items()):
@@ -6877,7 +8237,7 @@ def inspect_info(root, lid=None, asset=None, authored=None, library=None):
     if asset is None:
         return None
     layer, aid, x, z = asset[:4]
-    items = ((_LOT_CACHE.get("street") or {}).get(layer) or []) + list((_LOT_CACHE.get("veg_items") or {}).get(layer) or [])
+    items = ((_LOT_CACHE.get("street") or {}).get(layer) or []) + list((_LOT_CACHE.get("veg_items") or {}).get(layer) or []) + _kz_items(layer)
     it = next((i for i in items if i[0] == aid), None)
     if it is None:
         return None
@@ -6886,8 +8246,10 @@ def inspect_info(root, lid=None, asset=None, authored=None, library=None):
     mfile = model if sw else (_LOT_CACHE.get("model_files") or {}).get(model, "")
     lib = library_asset_of(mfile or model, library) if (mfile or model) else None
     out = dict(kind="asset", layer=layer, id=aid, position=(float(it[2][0]), float(it[2][1]), float(it[2][2])), model=model or "built-in",
-               model_file=str(mfile or "").replace("\\", "/"), swapped=bool(sw), category="Park" if layer.startswith("veg:") else "Street Dressing",
-               type=((_LOT_CACHE.get("veg_types") or {}).get(_legal(layer[4:]), "tree") if layer.startswith("veg:")
+               model_file=str(mfile or "").replace("\\", "/"), swapped=bool(sw),
+               category="Key Zone" if layer.startswith("kz:") else "Park" if layer.startswith("veg:") else "Street Dressing",
+               type=(((_LOT_CACHE.get("kz") or {}).get(layer) or (0, 0, "terrain"))[2] if layer.startswith("kz:")
+                     else (_LOT_CACHE.get("veg_types") or {}).get(_legal(layer[4:]), "tree") if layer.startswith("veg:")
                      else STREET_LAYER_TYPE.get(layer, "props")))
     out.update(_lib_fields(lib))
     if lib:
@@ -7826,7 +9188,7 @@ def build(stage, feats, P):
         lod = UsdGeom.Xformable(cp).ComputeLocalToWorldTransform(Usd.TimeCode.Default()).ExtractTranslation()
 
     def near(layer, q):
-        r = LOD_DIST["vegetation" if layer.startswith("veg:") else layer] * P["lod_scale"]
+        r = LOD_DIST["vegetation" if layer.startswith("veg:") else "keyzones" if layer.startswith("kz:") else layer] * P["lod_scale"]
         return lod is None or (q[0] - lod[0]) ** 2 + (q[1] - lod[1]) ** 2 + (q[2] - lod[2]) ** 2 < r * r
 
     def kits(src, words, maxh=99.0, maxw=99.0):
@@ -7863,6 +9225,12 @@ def build(stage, feats, P):
     VG, planted = _vegetation(P, A, osite, park_lots, zone_of if zoning else None, flots, polys, lines, choice, gy, hfun, wl, skey)
     if VG:  # 1.37 Vegetation: the Plantings' layers are street layers "veg:<name>" (Dress, Demolish, swaps, Inspect, ID AOVs)
         street = dict(street, **VG)
+    KZ, kzmeta = _keyzones(P, A, lines, lots, choice, specs, gy, skey)  # 1.39 Key Zones: layers "kz:<zone>:<layer>", merged like the Plantings'
+    if KZ:
+        street = kz_overlap_filter(dict(street, **KZ), kzmeta["zones"], kzmeta["ring"])  # a zone set to Replace / Exclude takes the city's items out
+    report["kz_missing"], report["kz_stale"] = kzmeta["missing"], kzmeta["stale"]
+    if kzmeta.get("warnings"):
+        report.setdefault("warnings", []).extend(kzmeta["warnings"])
     DW = A["dress"]  # 1.23 11 Dress: painted weights thin a layer per cell; a stable draw per item, nothing else moves
     if DW:
         def kept(layer, it):
@@ -7878,7 +9246,7 @@ def build(stage, feats, P):
         street = _apply_swaps(street, SW, specs)
     # street items sorted into tiles: cached too, so a look or massing edit on a huge city skips 100k+ lookups
     tkey = (skey, size, None if lod is None else tuple(lod), P["lod_scale"], cam_eye, cam_dir, repr(sorted(DW.items())),
-            repr(sorted(RM.items())), repr(sorted(SW.items())), _LOT_CACHE.get("vkey"))
+            repr(sorted(RM.items())), repr(sorted(SW.items())), _LOT_CACHE.get("vkey"), _LOT_CACHE.get("kzkey"))
 
     def in_face(layer, q):
         """Nothing stands in the Street camera's face; no tree in the first 30 m of its view down the curb."""
@@ -7951,7 +9319,9 @@ def build(stage, feats, P):
                   repr(A["site"].get("parks")),  # 1.22: lawns live under Terrain (lakes are in F already)
                   repr([A["site"].get(k) for k in ("cell", "cells", "areas", "cuts")]) if xids else None,  # 1.36: the added boundary's ground
                   repr(sorted(DW.items())), repr(sorted(RM.items())), repr(sorted(A["swapped"].items())),
-                  _LOT_CACHE.get("vkey"))  # 1.23 Dress: painted weights thin the static dressing too; 1.36 removed assets
+                  _LOT_CACHE.get("vkey"),  # 1.23 Dress
+                  repr([(z, v["overlap"], v["priority"], tuple(v["targets"]), v["ring"]) for z, v in sorted(kzmeta["zones"].items())
+                        if v["overlap"] in ("replace", "exclude")]))  # 1.39: a zone that cuts the city's street items changes the static dressing: painted weights thin the static dressing too; 1.36 removed assets
     static_hit = not reuse and _TILE_CACHE.get("static_key") == static_key
     street_spans = {}  # 1.35: ground street id -> {stretch: span}; None -> {id: cut vertices}; made at the first street ribbon
     atmo_lots, atmo_roof = [], []  # 1.28: buildings and rooftop units the atmosphere sources come from
@@ -8579,6 +9949,15 @@ def build(stage, feats, P):
                     UsdGeom.Imageable(stage.GetPrimAtPath(tp + path)).CreatePurposeAttr(UsdGeom.Tokens.proxy)
         for layer in sorted(k_ for k_ in st if k_.startswith("veg:") and st[k_]):  # 1.37 Vegetation: one instancer per layer
             _author_scatter(stage, "%s/Dressing/Vegetation/Veg_%s" % (tp, _legal(layer[4:])), st[layer], specs, bind, P["library_detail"])
+        # 1.39 Key Zones: one instancer per zone layer; never static (a facade or rooftop layer follows the massing)
+        kzst = street_tiles.get((ix, iz), {}) if kzmeta["zones"] else {}
+        for layer in sorted(k_ for k_ in kzst if k_.startswith("kz:") and kzst[k_]):
+            zid, lname = layer[3:].split(":", 1)
+            kp = "%s/Dressing/KeyZones/%s/%s" % (tp, _legal(zid), _legal(lname))
+            if layer in kzmeta["decals"]:
+                _author_decals(stage, kp, kzst[layer], kzmeta["decals"][layer], report.setdefault("warnings", []).append)
+            else:
+                _author_scatter(stage, kp, kzst[layer], specs, bind, kzmeta["detail"].get(layer, P["library_detail"]))
         subs_ = []
         for l in t.get("substations", ()):  # transformers inside a chain-link fence
             (t0_, t1_), (cx_, cz_), w_, d_ = l["t"], l["c"], l["w"] * .9, l["d"] * .9
@@ -10273,7 +11652,7 @@ def _atmo_range_cb(event, frame):
     import hou
     if event != hou.playbarEvent.GlobalFrameRangeChanged:
         return
-    t = hou.nodeType(hou.lopNodeTypeCategory(), "metropolaris::city::1.38")
+    t = hou.nodeType(hou.lopNodeTypeCategory(), "metropolaris::city::1.39")
     for n in t.instances() if t else ():
         if n.evalParm("atmo_on") and not n.evalParm("atmo_shot_range"):
             atmo_sync_shot(n)
@@ -10771,6 +12150,7 @@ def cook(lop):
     P["deploy_assets"] = json.loads(P["deploy_assets"] or "[]")
     P["street_tex"] = street_tex_dir(hda.type().definition().libraryFilePath())  # 1.35: the road material's baked textures
     P["plantings"] = plantings_of(hda) + [g for g in (master_group(hda),) if g]  # 1.37 Vegetation; 1.38 the Master Park last
+    P["kzones"] = kzones_of(hda)  # 1.39 Key Zones
     # 1.38 Solo: read here, never through the generic loop (UI_ONLY), so a selection changed while Solo is off cooks nothing
     missing = []
     if P["deploy"] != "off":  # 1.27: only the Deploy snapshot places buildings and street dressing; library.json is not read

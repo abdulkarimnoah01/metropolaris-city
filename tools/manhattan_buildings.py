@@ -19,7 +19,7 @@ sys.path.insert(0, ROOT + "/src")
 import metropolaris_library as ml  # noqa: E402
 
 OUT = ROOT + "/buildings/manhattan"
-hou.hda.installFile(ROOT + "/otls/metropolaris_building_1.38.hda", change_oplibraries_file=False)
+hou.hda.installFile(ROOT + "/otls/metropolaris_building_1.39.hda", change_oplibraries_file=False)
 hou.hipFile.clear(suppress_save_prompt=True)
 hou.hscript("set -g HIP = %s" % ROOT)
 rng = random.Random(1904)
@@ -41,7 +41,7 @@ for k in range(16):  # pre-war office blocks: 12 to 34 floors with setbacks
         roof_units=rng.randint(2, 6), penthouse=1, seed=k + 301), rng.choice(STONE + BRICK[:3])))
 
 geo = hou.node("/obj").createNode("geo", "manhattan_buildings")
-b = geo.createNode("metropolaris::building::1.38", "exporter")
+b = geo.createNode("metropolaris::building::1.39", "exporter")
 lib = ml.load_library()
 made = 0
 for name, cat, kw, wall in jobs:

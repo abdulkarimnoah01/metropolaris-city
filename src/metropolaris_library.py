@@ -9,11 +9,13 @@ LIBRARY_VERSION = 1
 # district, free tags are labels only. Categories are fixed. Other and older categories (Uncategorized, Props, ...) are
 # never placed.
 DISTRICTS = ('skyscraper', 'commercial', 'residential', 'suburban', 'industrial', 'farm', 'park')
-STREET, OTHER = 'Street Dressing', 'Other'
-CATEGORIES = tuple(d.title() for d in DISTRICTS) + (STREET, OTHER)
+STREET, OTHER, KEYZONE = 'Street Dressing', 'Other', 'Key Zone'
+CATEGORIES = tuple(d.title() for d in DISTRICTS) + (STREET, KEYZONE, OTHER)
 TYPES = {'skyscraper': ('tower',), 'commercial': ('office', 'block'), 'residential': ('office', 'block'),
          'suburban': ('house',), 'industrial': ('factory',), 'farm': ('barn',),
-         'park': ('tree', 'shrub', 'flower', 'grass', 'rock', 'hedge')}  # 1.37: the Vegetation layer types
+         'park': ('tree', 'shrub', 'flower', 'grass', 'rock', 'hedge'),  # 1.37: the Vegetation layer types
+         'key zone': ('sidewalk', 'road', 'curb', 'facade', 'rooftop', 'entrance', 'terrain', 'intersection', 'railway')}  # 1.39: a Key Zone layer's target (metropolaris.KZ_TARGETS)
+KEYZONE_COLOR = (.95, .55, .15)
 STREET_KINDS = ('tree', 'car', 'person', 'bench', 'bin', 'hydrant', 'light', 'props')
 FAMILY_OF_TYPE = {'office': 'setback'}  # the generator's family of a type; other types are the family name
 DEFAULT_CATEGORIES = CATEGORIES
@@ -94,6 +96,8 @@ def category_color(name, data=None):
     found = category_name(name, data)
     if found and found.lower() in DISTRICT_COLORS:
         return tuple(DISTRICT_COLORS[found.lower()])
+    if found == KEYZONE:
+        return KEYZONE_COLOR
     for c in (data or {}).get('extra_categories', ()):
         if c['name'] == found:
             return tuple(c['color'])
@@ -120,6 +124,8 @@ def asset_placement(asset):
     where = 'street' if category == STREET else category.lower()
     if where == 'park':
         return 'park', asset.get('type') if asset.get('type') in TYPES['park'] else 'tree'
+    if where == 'key zone':  # 1.39: kz_<target>: the Key Zone layers whose assets name that target
+        return 'keyzone', asset.get('type') if asset.get('type') in TYPES['key zone'] else 'terrain'
     allowed = allowed_types(category)
     typ = asset.get('type')
     if typ not in allowed:
@@ -306,6 +312,18 @@ def save_thumbnail(data_bytes, asset_id, folder=None):
     return relative
 
 
+def expand_path(path):
+    "One path with variables such as HFS expanded (Houdini's own expansion when it runs, else the environment's)."
+    path = str(path)
+    if '$' not in path:
+        return path
+    try:
+        import hou
+        return hou.text.expandString(path)
+    except Exception:
+        return os.path.expandvars(path)
+
+
 def gallery_assets(source):
     """The USD assets of an Asset Gallery data source (hou.ui.sharedAssetGalleryDataSource or a stand-in with
     itemIds / filePath / label / thumbnail / tags) as dicts. Items that are not USD files are skipped."""
@@ -317,6 +335,7 @@ def gallery_assets(source):
             continue
         if not path or not str(path).lower().endswith(USD_SUFFIXES):
             continue
+        path = expand_path(path)  # the gallery's own assets sit under $HFS
         try:
             thumb = source.thumbnail(item)
         except Exception:

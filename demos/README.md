@@ -16,6 +16,7 @@ Scenes write their caches to `demos/cache/`, which git ignores.
 | `metropolaris_publish.hip` | 1.36: a city with Building Bank buildings, published (relative paths, proxies and full models) and rendered with ID AOVs and Cryptomatte |
 | `metropolaris_aov.hip` | 1.36: lighting AOVs, ID AOVs and Cryptomatte at dusk, with Karma Render Settings and a USD Render ROP so the Karma viewport lists every plane |
 | `metropolaris_vegetation.hip` | 1.38: a street grid with two drawn green areas and no park group yet; press G (Vegetation tool), Shift+click a park, then Scatter Selected on the Vegetation & Parks section |
+| `metropolaris_keyzones.hip` | 1.39: a 1.2 km street grid with two Key Zones, Hero Street (Replace overlap) and Back Alley (with a hole); press K (Key Zone tool), click a zone, and edit its layers in the Key Zones HUD. The layers use the built-in stand-in until Library assets are deployed |
 | `metropolaris_build.hip` | the Blueprint's Build stage: palettes, populate, art direction, dressing |
 | `metropolaris_waterfront.hip` | a waterfront block with a pinned shop at dusk, ready to publish, widen the avenue and republish |
 | `metropolaris_atmosphere.hip` | industrial smog at dusk, an animated shot |
