@@ -34,18 +34,21 @@ The Battery to 120th Street, from OpenStreetMap, built with the city HDA and nat
 
 ## What is inside
 
-- **Metropolaris City** (`metropolaris::city::1.39`, Solaris LOP): a tiled USD city from a street pattern, drawn curves, a
+- **Metropolaris City** (`metropolaris::city::1.40`, Solaris LOP): a tiled USD city from a street pattern, drawn curves, a
   GeoJSON file or a Blueprint. Terrain, zoning, parcels, buildings, street dressing, utilities, lookdev, atmosphere, camera
   culling and level of detail, versioned publishes.
-- **Metropolaris Building** (`metropolaris::building::1.39`, SOP): a detailed building from native SOP nodes and one VEX
+- **Metropolaris Building** (`metropolaris::building::1.40`, SOP): a detailed building from native SOP nodes and one VEX
   wrangle, exported as a USD model for the city's Asset Library.
 
-Highlights of the current version (1.39):
+Highlights of version 1.40
 
+- **Traffic** adds native Off, Lite and Standard modes. Open Traffic in the parameter pane or press J in the interactive viewport. Lite follows connected lanes. Standard adds following distances, queues at red lights, acceleration, braking and merge reservations. Existing vehicle placements supply the IDs and Library prototypes. Parked cars stay at the curb.
+- **Street dimensions** follow the travel and parking lanes. A default residential street is 11 m wide, with two 3.25 m moving lanes and a 2.25 m parking strip on either side. A primary street is 13 m wide with four moving lanes. Explicit widths take precedence. Wider streets affect setbacks when an old plan is regenerated with 1.40.
+- **Shot playback** uses shared USD PointInstancers and sampled transforms. Set the shot frames, cruise speed, route seed and signal phase in Traffic. A Shot Cache Folder enables disk reuse. Standard starts from the existing scatter and holds its endpoint poses outside the shot range. Open the 12-second example in [the traffic demo](demos/metropolaris_traffic.hip).
 - **Key Zones**: a place you dress at high detail. Pick the area (polygon, freehand, exclusion holes, paint masks), give it layers of Library assets
   or flat decals (paint, stains, cracks) on a target surface (sidewalk, road, curb, facade, rooftop, entrance, terrain, intersection, railway) in a
   mode (scatter, surface, brush, mask, line); zones overlap by Add, Replace or Exclude and a higher Priority wins. Save Zone, templates and camera rules.
-- **Section HUDs**: a switch (Plan / Layout, Key Zones, Vegetation, Atmosphere) sits on top of the viewport in every tool. Key Zones and Vegetation
+- **Section HUDs**: a switch (Plan / Layout, Key Zones, Vegetation, Atmosphere, Traffic) sits on top of the viewport in every tool. Key Zones and Vegetation
   have their own tool bar, inspector and asset picker (Library or the Solaris Asset Gallery); Atmosphere shows the Emitter tool for now. The Plan rail no
   longer lists Emitter, Vegetation and Key Zone (keys D, G and K still work).
 
@@ -115,7 +118,7 @@ Open any scene in [`demos/`](demos) (Houdini 22). Select `/stage/Metropolaris` a
 | [`metropolaris_blueprint.hip`](demos/metropolaris_blueprint.hip) | a master plan drawn on the Blueprint map |
 | [`metropolaris_atmosphere.hip`](demos/metropolaris_atmosphere.hip) | industrial smog at dusk, an animated shot |
 
-All 25 scenes are listed in [demos/README.md](demos/README.md).
+The scenes are listed in [demos/README.md](demos/README.md).
 
 ## Repository layout
 

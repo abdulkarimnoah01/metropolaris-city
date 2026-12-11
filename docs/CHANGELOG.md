@@ -1,6 +1,8 @@
 # Version history
 
-What each release added. The current version is 1.39; releases are tagged `v<version>`.
+What each release added. The current version is 1.40; releases are tagged `v<version>`.
+
+**Version 1.40** adds native Off, Lite and Standard traffic, a Traffic section and viewport HUD (J), queued junctions, merge reservations and sampled USD vehicle transforms. Traffic reuses existing scatter IDs and Library cars. Parked cars stay in place. Shot caches can be reused from disk and the traffic layer publishes with the city. Road width defaults accommodate the moving and parking lanes. The release includes a 12-second traffic demo and Houdini 22.0.368 and 20.5.445 builds.
 
 **Version 1.39** (released, git tag `v1.39`): **Key Zones** and the **section HUDs**. A Key Zone is a place dressed at high detail: its boundary (polygon, freehand, holes), paint masks and layers of Library assets or ground decals on a target surface (sidewalk, road, curb, facade, rooftop, entrance, terrain, intersection, railway) in a mode (scatter, surface, brush, mask, line), overlapping the city by Add, Replace or Exclude with a Priority between zones. The Key Zones section (before Vegetation & Parks) lists the zones; Save Zone, templates and camera rules reuse a zone elsewhere; the Key Zone tool (key K) edits boundary, holes, masks and stamps. In the viewport every tool shows a section switch (Plan / Layout, Key Zones, Vegetation, Atmosphere); Key Zones and Vegetation have their own tool bar, inspector and asset picker (Library assets or the Solaris Asset Gallery, a gallery asset is added to the Library and deployed), Atmosphere shows the Emitter tool, and the Plan tool rail no longer lists Emitter, Vegetation and Key Zone (keys D, G, K still work). Built and tested with Houdini 22.0.368 only: the Houdini 20.5 build (`h20.5/otls`) stays at 1.36.
 Files: `otls/metropolaris_city_1.39.hda`, `otls/metropolaris_building_1.39.hda`.

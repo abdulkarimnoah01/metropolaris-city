@@ -2,6 +2,26 @@
 
 Every feature, tab and tool of the two assets. Start with the [README](../README.md); the Manhattan case study is in [MANHATTAN_CASE_STUDY.md](MANHATTAN_CASE_STUDY.md).
 
+
+## Traffic
+
+Open the Traffic section on the city node or press **J** in the Interactive viewer state. The HUD provides Off, Lite and Standard. Dressing > Vehicles controls the source population. Library assets categorized as Street Dressing / car use the same assignments during motion.
+
+| Control | Effect |
+| --- | --- |
+| Simulation | Off shows the authored static dressing. Lite follows connected lanes. Standard also follows the car ahead, queues at signals, accelerates, brakes and reserves merges. |
+| Cruise Speed | Target speed in km/h. Each driver gets a deterministic speed spread. |
+| Signal Phase | Seconds per approach phase including amber and all-red clearance. |
+| Route Seed | Changes route choices and the speed spread. |
+| First / Last Frame | Shot sample interval. Playback holds the first or last pose beyond it. |
+| Sample Every | Frames between USD transform samples. The solver runs at 12 ticks per second. Use a stride of 1 for close corners. |
+| Shot Cache Folder | Empty keeps the latest shot in memory. Set a folder to write reusable, content-keyed USD layers. |
+
+Travel lanes, street paint, curb parking and traffic share the carriageway profile. Explicit source widths win. Default residential streets have two 3.25 m lanes and two 2.25 m parking strips outside them. Primary streets have four travel lanes across 13 m. Sidewalks are additional width. Wider defaults change parcel setbacks when a plan is regenerated in 1.40.
+
+The shot starts with the city's existing driving placements and stock or deployed vehicle prototypes. Parked cars keep their scatter positions. Traffic samples appear on the existing tiled or merged Vehicles instancers. Standard signal lamps appear under the city at `Traffic/Lamps`. Merged and tiled shots can both be published with subframe transform samples.
+
+
 ## Use it
 
 1. Open `demos/metropolaris_city.hip` (the HDA loads from `otls/` beside it, or from the installed copy), or drop

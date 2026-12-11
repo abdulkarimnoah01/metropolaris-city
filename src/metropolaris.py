@@ -22,9 +22,12 @@ import numpy as np
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdRender, UsdShade, UsdUtils, UsdVol, Vt
 
 WGS84_A, WGS84_E2 = 6378137.0, 0.00669437999014
-ROAD_WIDTHS = {"motorway": 14, "trunk": 14, "primary": 12, "secondary": 9, "tertiary": 8,
-               "residential": 7, "unclassified": 6, "living_street": 5, "motorway_link": 6,
-               "trunk_link": 6, "cycleway": 2, "service": 4, "footway": 3, "pedestrian": 4, "steps": 2, "path": 2}
+LANE_WIDTH = 3.25
+PARKING_WIDTH = 2.25
+PARKING_CLASSES = {"secondary", "tertiary", "residential"}
+ROAD_WIDTHS = {"motorway": 14, "trunk": 14, "primary": 13, "secondary": 11, "tertiary": 11,
+               "residential": 11, "unclassified": 6.5, "living_street": 6.5, "motorway_link": 6.5,
+               "trunk_link": 6.5, "cycleway": 2, "service": 6.5, "footway": 3, "pedestrian": 4, "steps": 2, "path": 2}
 ROAD_CLASSES = ("primary", "secondary", "tertiary", "residential", "service")  # 1.15 Road Draw menu, widest first
 ROAD_KINDS = ("street", "bridge", "underpass", "highway", "rail")  # 1.21 Blueprint: stored and drawn; decks still come from level; 1.37 rail: a railway, built as a rail feature
 SITE_KEYS = ("boundary", "water", "protected", "entries", "cameras")  # 1.21 Blueprint Site stage (authored["site"])
@@ -215,7 +218,7 @@ def vary_lot(P, zone, rid, l, l0):
 LOD_DIST = dict(lights=2500, furniture=400, trees=1800, vehicles=900, people=350, rooftop=1000, props=300,
                 facade=1200, roaddetail=300, utilities=1500, signals=1200, cables=800, weathering=900, micro=300,
                 promenade=1500, paint=700, rails=800, vegetation=900, keyzones=1200)  # 1.39 keyzones: every Key Zone layer (decals too); 1.37 vegetation: every Planting layer; 1.23 11 Dress: lamps, benches and a railing along the water; 1.36 paint: the viewport stripes; 1.37 rails: a railway's sleepers
-DEFAULTS = dict(city_root="/World/City", tile_size=250.0, seed_layout=1, level_height=8.0, road_width=8.0,
+DEFAULTS = dict(city_root="/World/City", tile_size=250.0, seed_layout=1, level_height=8.0, road_width=11.0,
                 sidewalk=3.0, deck_thickness=1.0, support_spacing=30.0, lot_frontage=26.0, lot_depth=28.0,
                 lot_rows=6, lot_method="frontage", lay_facades=0, region="generic", min_height=12.0, max_height=120.0, skyline_radius=180.0, seed_massing=1,
                 infill=1, lay_roads=1, road_wear=.25, view_paint=0, lay_rails=0, rail_spacing=.6, lay_lights=1, lay_furniture=1, lay_trees=1, lay_vehicles=1, lay_people=1,
@@ -1587,6 +1590,9 @@ def _street_primvars(prim, g, cuts, spans):
     junction, street width), all 0 where nothing is painted (no stretch, or Sidewalks & Markings off: spans is then empty)."""
     u, v = ribbon_uv(g["pts"], g["width"])
     pv = UsdGeom.PrimvarsAPI(prim)
+    back, forward, pitch, split, parking = road_lanes(g)
+    pv.CreatePrimvar("mk_lane", Sdf.ValueTypeNames.Float3, UsdGeom.Tokens.constant).Set(
+        Gf.Vec3f(pitch, split, parking))
     pv.CreatePrimvar("st", Sdf.ValueTypeNames.TexCoord2fArray, UsdGeom.Tokens.vertex).Set(
         Vt.Vec2fArray.FromNumpy(np.asarray([(x, v[0]) for x in u] + [(x, v[1]) for x in u], np.float32)))
     d, f = [], []
@@ -1604,8 +1610,34 @@ def _road_width(f, default):
     width (ROAD_WIDTHS), else `default` (3 m for a walkway, 4 m for rail)."""
     p = f["props"]
     w, lanes, cls = _num(p.get("width")), _num(p.get("lanes")), ROAD_WIDTHS.get(p.get("highway") or p.get("class"))
-    return ((w, "source") if w else (lanes * 3.25, "inferred:lanes") if lanes else (float(cls), "inferred:class") if cls else
+    parking = 2 * PARKING_WIDTH if _road_parking(p) else 0.
+    return ((w, "source") if w and w > 0 else (lanes * LANE_WIDTH + parking, "inferred:lanes") if lanes and lanes > 0 else (float(cls), "inferred:class") if cls else
             ({"walkway": 3.0, "rail": 4.0}.get(f["kind"], default), "inferred:default"))
+
+
+def _road_parking(props):
+    return (props.get("highway") or props.get("class", "residential")) in PARKING_CLASSES and (
+        props.get("parking:both", props.get("parking:lane:both", "")) not in ("no", "none", "no_parking"))
+
+
+def road_lanes(g):
+    """Backward and forward lane counts, travel-lane width, signed divider offset and parking width per curb."""
+    p, width = g.get("props", {}), g["width"]
+    direction = str(p.get("oneway", "")).lower()
+    one = direction in ("yes", "true", "1", "-1") or width < 5.
+    tagged = max(0, min(32, int(_num(p.get("lanes")) or 0)))
+    minimum = tagged or (1 if one else 2)
+    park = PARKING_WIDTH if _road_parking(p) and width >= minimum * 3.0 + 2 * PARKING_WIDTH else 0.
+    travel = width - 2 * park
+    count = tagged or max(minimum, int(travel / LANE_WIDTH + .02))
+    if one:
+        forward = 0 if direction == "-1" else count
+    else:
+        count = max(2, count)
+        forward = max(1, min(count - 1, int(_num(p.get("lanes:forward")) or ((count + 1) // 2))))
+    back = count - forward
+    pitch = travel / count
+    return back, forward, pitch, (back - forward) * pitch / 2, park
 
 
 def _boxes(tiers):
@@ -1736,9 +1768,34 @@ PROXY = {
     "tank": [(_prism([(x - .08, x + .08, 0, 2.6, z - .08, z + .08) for x in (-1, 1) for z in (-1, 1)]), "metal"),
              (_prism([(-1.3, 1.3, 2.5, 5.6, -1.3, 1.3)]), "wood"), (_prism([(-.9, .9, 5.6, 6.3, -.9, .9)]), "metal")],
 }
-for _k in range(4):
-    PROXY["car%d" % _k] = [(_prism([(-2.2, 2.2, .3, 1.05, -.9, .9), (-1.3, 1.0, 1.05, 1.55, -.8, .8),
-                                    (-1.6, -1.0, 0, .62, -.95, .95), (1.0, 1.6, 0, .62, -.95, .95)]), "car_%d" % _k)]
+def _traffic_car(length, height, roof_front, roof_back, paint):
+    """Shared bodywork, glazed cabin, four low-poly tyres and lamp lenses. Forward is +X."""
+    half = length / 2
+    wheels, faces, indices = [], [], []
+    for axle in (-half + .83, half - .83):
+        for side in (-1, 1):
+            base = len(wheels)
+            for z in (.72, .93):
+                for k in range(10):
+                    angle = 2 * math.pi * k / 10
+                    wheels.append((axle + .32 * math.cos(angle), .32 + .32 * math.sin(angle), side * z))
+            rings = [[k, (k+1)%10, 10+(k+1)%10, 10+k] for k in range(10)]
+            rings.append(list(range(10, 20)))
+            for ring in rings:
+                faces.append(len(ring))
+                indices.extend(base + i for i in (ring if side == 1 else reversed(ring)))
+    body = _prism([(-half, half, .34, .92, -.88, .88), (roof_back, roof_front, height-.05, height, -.69, .69)])
+    cabin = _prism([(roof_back-.30, roof_front+.48, .92, height-.045, -.8, .8)])
+    # Rake the windscreens and narrow the glass toward the roof.
+    cabin = ([(x if y < 1 else roof_back if x < 0 else roof_front, y, z if y < 1 else z*.87)
+              for x,y,z in cabin[0]], cabin[1], cabin[2])
+    lenses = _prism([(half, half+.015, .65, .82, side*.67-.13, side*.67+.13) for side in (-1,1)])
+    return [(body, paint), (cabin, "glass_dark"), ((wheels, faces, indices), "tyre"), (lenses, "lamp")]
+
+
+for _k, _profile in enumerate(((4.4,1.48,.48,-.94), (3.9,1.52,.36,-1.12),
+                               (4.7,1.63,.50,-1.40), (4.6,1.78,.58,-1.58))):
+    PROXY["car%d" % _k] = _traffic_car(*_profile, "car_%d" % _k)
 for _k in range(3):
     PROXY["person%d" % _k] = [(_prism([(-.2, .2, 0, 1.45, -.13, .13), (-.11, .11, 1.45, 1.7, -.11, .11)]), "cloth_%d" % _k)]
 
@@ -1829,7 +1886,7 @@ def _promenade(rings, P, gy=None, roads=()):
     return out
 
 
-def _paint_stripes(sid, at, yaw_of, s0, s1, j0, j1, w, sw):
+def _paint_stripes(sid, at, yaw_of, s0, s1, j0, j1, w, sw, layout):
     """1.36 viewport paint: the stripes of one street stretch as flat boxes (id, 'stripe', position, yaw, (along, thick, across)), the rules the
     road material paints with (_road_material): lane dashes, a dashed centre line on streets 8 m+ or a solid double one from 12 m, edge lines
     on 8 m+, stop lines before a junction (6 m+), zebra crossings in the crossing street's sidewalk band. Houdini's viewport cannot draw the
@@ -1848,16 +1905,17 @@ def _paint_stripes(sid, at, yaw_of, s0, s1, j0, j1, w, sw):
             put("%s_%d" % (tag, k), s + ln / 2, off, ln, width)
             s, k = s + step, k + 1
     if b - a > 1.0:
-        if w >= 12:
+        back, forward, lw, split, park = layout
+        if w >= 12 and back and forward:
             for sd in (1, -1):
-                run("c%d" % (sd > 0), sd * .16, 8.0, 8.0, .12)
-        elif w >= 8:
-            run("c0", 0.0, 9.0, 3.0, .15)
-        lanes = max(1, int(half / 3.25 + .02))
-        lw = half / lanes
-        for rk in range(1, lanes):
-            for sd in (1, -1):
-                run("d%d_%d" % (sd > 0, rk), sd * rk * lw, 6.0, 2.0, .15)
+                run("c%d" % (sd > 0), split + sd * .16, 8.0, 8.0, .12)
+        elif w >= 8 and back and forward:
+            run("c0", split, 9.0, 3.0, .15)
+        for sd, lanes in ((1, forward), (-1, back)):
+            for rk in range(1, lanes):
+                run("d%d_%d" % (sd > 0, rk), split + sd * rk * lw, 6.0, 2.0, .15)
+            if park:
+                run("park%d" % (sd > 0), sd * (half - park), 6., 2., .12)
         if w >= 8:
             for sd in (1, -1):
                 run("e%d" % (sd > 0), sd * (half - .35), 8.0, 8.0, .15)
@@ -1916,13 +1974,16 @@ def _street_scatter(spans, P, zone_at, choice, gy=None):
         mid = s0 + L / 2
         zone = {side: (zone_at(at(mid, side * (w / 2 + sw + 12), 0)[0][::2]) if zone_at else "residential") for side in (1, -1)}  # (x, z)
         main = g["props"].get("class") in ("primary", "motorway", "trunk") or w >= 12
+        layout = road_lanes(g)
+        back, forward, pitch, split, parking = layout
+        sidewalk_start = {layer: len(out[layer]) for layer in ("people", "lights", "furniture", "trees")}
         if P["lay_roads"]:
             if sw > 0:
                 for side in (1, -1):
                     steps = max(1, int(L / 5))
                     out["sidewalks"].append((sid, [at(s0 + L * k / steps, side * (w / 2 + sw / 2), .2)[0] for k in range(steps + 1)]))
             if P["view_paint"]:  # 1.36: the stripes the viewport draws instead of the MaterialX paint
-                out["paint"] += _paint_stripes(sid, at, yaw_of, s0, s1, j0, j1, w, sw)
+                out["paint"] += _paint_stripes(sid, at, yaw_of, s0, s1, j0, j1, w, sw, layout)
         lights = []  # 1.35: the lane lines, crosswalks and stop lines are the road material's (_street_primvars), not geometry
         if P["lay_lights"]:
             for side in (1, -1):
@@ -1962,20 +2023,17 @@ def _street_scatter(spans, P, zone_at, choice, gy=None):
                     q, _ = at(s, side * (w / 2 + .4 + rng.random() * max(sw - .8, .1)), .2)
                     out["people"].append(("%s_p%d_%d" % (sid, side, k), rng.choice(choice["person"]) if choice.get("person") else
                                           "person%d" % rng.randrange(3), q, rng.random() * 6.28, (1, 1, 1)))
-            if P["lay_vehicles"] and rules["parked"] and w >= 8 and not main and L > 20:
+            if P["lay_vehicles"] and rules["parked"] and parking and L > 20:
                 s = s0 + 10
                 while s < s1 - 10:
                     if rng.random() < rules["parked"] * P["dens_vehicles"] * 6.5 / 100:
-                        q, tg = at(s, side * (w / 2 - 1.1), .06)
+                        q, tg = at(s, side * (w / 2 - parking / 2), .06)
                         out["vehicles"].append(("%s_k%d_%d" % (sid, side, int(s)), car(), q, yaw_of(tg) + car_yaw, (1, 1, 1)))
                     s += 6.5
         if P["lay_vehicles"] and L > 16:
-            lanes = max(1, int(w / 2 / 3.25))
-            for d in (1, -1):  # drive on the right
+            for d, lanes in ((1, forward), (-1, back)):
                 for k in range(lanes):
-                    off = d * min(3.25 * (k + .5), w / 2 - 1)
-                    if not main and w >= 8 and k == lanes - 1 and lanes > 1:
-                        continue  # the curb lane is for parking
+                    off = split + d * pitch * (k + .5)
                     ss = sorted(s0 + 8 + rng.random() * (L - 16) for _ in range(int(L * (3 if main else 1.5) * P["dens_vehicles"] / 100 + rng.random())))
                     last = -1e9
                     for s in ss:
@@ -2044,7 +2102,7 @@ def _street_scatter(spans, P, zone_at, choice, gy=None):
             for k in range(int(L * wear / 40 + rw.random())):  # asphalt repairs, inside the carriageway
                 q, tg = at(s0 + 6 + rw.random() * (L - 12), (rw.random() - .5) * w * .6, .062)
                 out["weathering"].append(("%s_pa%d" % (sid, k), "patch", q, yaw_of(tg), (1.5 + rw.random() * 4, 1, 1 + rw.random() * w * .2)))
-            lanes_ = [d * min(3.25 * (k + .5), w / 2 - 1) for d in (1, -1) for k in range(max(1, int(w / 2 / 3.25)))]
+            lanes_ = [split + d * pitch * (k + .5) for d, lanes in ((1, forward), (-1, back)) for k in range(lanes)]
             for k in range(int(L * wear / 25 + rw.random())):  # oil drips down the middle of the lanes
                 q, tg = at(s0 + 6 + rw.random() * (L - 12), rw.choice(lanes_) + (rw.random() - .5) * .4, .061)
                 out["weathering"].append(("%s_oil%d" % (sid, k), "oil", q, yaw_of(tg), (.8 + rw.random() * 1.2, 1, .5 + rw.random() * .5)))
@@ -2070,6 +2128,11 @@ def _street_scatter(spans, P, zone_at, choice, gy=None):
                 q, tg = at(s1 - .6, -(w / 2 + .4), .2)
                 out["micro"].append(("%s_ss" % sid, "streetsign", q, yaw_of(tg) + math.pi, (1, 1, 1)))
             out["micro"][n_mic:] = [it for it in out["micro"][n_mic:] if not in_road((it[2][0], it[2][2]), g)]
+        # At an acute junction or tight bend the new curb can swing into another carriageway.
+        # Cull after generating the span so rejection consumes no extra random draws.
+        for layer, start in sidewalk_start.items():
+            out[layer][start:] = [item for item in out[layer][start:]
+                                  if not in_road(item[2][::2], g) and not off_curb(item[2][::2], g, w / 2 - .04)]
     vary_scatter(out, P)  # 1.33 Variation: scale and rotation of the Randomize-d groups, after every other layer drew its own stream
     return out
 
@@ -2535,23 +2598,28 @@ def _road_material(stage, path, P):
     u, v = g.split(g.n("ND_texcoord_vector2", V2), 2)
     d0, d1 = g.split(g.n("ND_geompropvalue_vector2", V2, geomprop="mk_d"), 2)
     j0, j1, w = g.split(g.n("ND_geompropvalue_vector3", V3, geomprop="mk_f"), 3)
-    half, av, right = g.mul(w, .5), g.ab(v), g.ge(v, 0.0)  # right: the lanes that run toward the end of the stretch
-    lanes = g.mx_(g.fl(g.add(g.div(half, 3.25), .02)), 1.0)  # per direction; the .02: a width of exactly n lanes must not floor to n - 1 in some samples
-    lw = g.div(half, lanes)  # lane width
+    lane_pitch, split, park = g.split(g.n("ND_geompropvalue_vector3", V3, geomprop="mk_lane"), 3)
+    lw = g.mx_(lane_pitch, .1)
+    half, travel = g.mul(w, .5), g.sub(g.mul(w, .5), park)
+    av, right = g.ab(g.sub(v, split)), g.ge(v, split)
+    side_width = g.mix(g.add(travel, split), g.sub(travel, split), right)
+    lanes = g.fl(g.add(g.div(side_width, lw), .02))
+    two_way = g.ge(g.sub(travel, g.ab(split)), .1)
     dash = lambda per, on_: g.le(g.mod(u, per), on_)
     inner = g.mul(g.ge(d0, 1.8), g.ge(d1, 1.8))  # between the stop lines
-    big = g.ge(w, 12.0)
+    big = g.mul(two_way, g.ge(w, 12.0))
     yellow = g.mul(g.mul(big, g.le(g.ab(g.sub(av, .16)), .06)), inner)  # a solid double line on a wide street
-    centre = g.mul(g.mul(g.mul(g.ge(w, 8.0), g.sub(1.0, big)), g.le(av, .08)), dash(9.0, 3.0))  # dashes on a medium one
+    centre = g.mul(two_way, g.mul(g.mul(g.mul(g.ge(w, 8.0), g.sub(1.0, big)), g.le(av, .08)), dash(9.0, 3.0)))
     rk = g.fl(g.add(g.div(av, lw), .5))  # the nearest lane line
     divider = g.mul(g.mul(g.ge(rk, 1.0), g.ge(g.sub(lanes, 1.0), rk)), g.mul(g.le(g.ab(g.sub(av, g.mul(rk, lw))), .075), dash(6.0, 2.0)))
-    edge = g.mul(g.ge(w, 8.0), g.le(g.ab(g.sub(av, g.sub(half, .35))), .075))
+    divider = g.mx_(divider, g.mul(g.ge(park, .1), g.mul(g.le(g.ab(g.sub(g.ab(v), travel)), .06), dash(6., 2.))))
+    edge = g.mul(g.ge(w, 8.0), g.le(g.ab(g.sub(g.ab(v), g.sub(half, .35))), .075))
     lines = g.mul(inner, g.mx_(g.mx_(centre, divider), edge))
-    curb = g.le(av, g.sub(half, .3))
+    curb = g.le(g.ab(v), g.sub(travel, .3))
     stop = g.mul(g.ge(w, 6.0), g.mx_(g.mul(g.mul(j1, right), g.mul(g.rng(d1, 1.0, 1.4), curb)),
                                       g.mul(g.mul(j0, g.sub(1.0, right)), g.mul(g.rng(d0, 1.0, 1.4), curb))))
     zone = g.mx_(g.mul(j1, g.rng(d1, -.9 * sw, -.1 * sw)), g.mul(j0, g.rng(d0, -.9 * sw, -.1 * sw)))  # past the end of the stretch: the crossing street's sidewalk
-    zebra = g.mul(g.mul(zone, g.le(g.mod(g.add(v, g.sub(half, .5)), 1.0), .5)), g.mul(g.le(av, g.sub(half, .5)), 1.0 if sw > 0 else 0.0))
+    zebra = g.mul(g.mul(zone, g.le(g.mod(g.add(v, g.sub(half, .5)), 1.0), .5)), g.mul(g.le(g.ab(v), g.sub(half, .5)), 1.0 if sw > 0 else 0.0))
     paint = g.mx_(g.mx_(lines, stop), zebra)
     asphalt, rough, normal = _K(Gf.Vec3f(.08, .08, .09), C3), .7, None
     if tex:
@@ -6411,7 +6479,7 @@ def _asset_arrays():
 _ASSET_CACHE = {}
 
 
-def pick_asset(origin, direction, reach=1500.0):
+def pick_asset(origin, direction, reach=1500.0, vehicle_positions=None):
     """1.36 Demolish: the street asset a viewport ray hits first: (layer, id, x, z, t) with t the distance along the ray, or None. An
     item is hit when the ray passes within its radius (ASSET_REACH, 1.2 m for a layer not listed) of the point mid-height above its base."""
     o, d = np.asarray(origin, np.float64), np.asarray(direction, np.float64)
@@ -6419,7 +6487,10 @@ def pick_asset(origin, direction, reach=1500.0):
     best = None
     for layer, (ids, P) in _asset_arrays().items():
         h, r = ASSET_REACH.get(layer, (.5, 1.2))
-        V = P + [0.0, h, 0.0] - o
+        visible = P
+        if layer == "vehicles" and vehicle_positions is not None:
+            visible = np.asarray([vehicle_positions.get(i, (np.nan, np.nan, np.nan)) for i in ids])
+        V = visible + [0.0, h, 0.0] - o
         t = V @ d
         dist = np.linalg.norm(V - t[:, None] * d, axis=1)
         ok = np.flatnonzero((t > 0) & (t < reach) & (dist < r))
@@ -8524,6 +8595,9 @@ def publish_version(stage, base, name, b=None, scope="city", zone=None, camera=N
                    if air is not None else "not included (city / district scope)",
                    localized=sum(len(fs) for _, _, fs in os.walk(adir)) if localize and os.path.isdir(adir) else 0,
                    ok=not problems, problems=problems, **facts)
+        traffic = stage.GetPrimAtPath(root).GetCustomDataByKey("metropolaris:traffic")
+        if traffic:
+            man["traffic"] = dict(traffic)
         with open(os.path.join(out, "manifest.json"), "w", encoding="utf-8") as fh:
             json.dump(man, fh, indent=1, sort_keys=True)
     except BaseException:
@@ -9202,7 +9276,8 @@ def build(stage, feats, P):
     specs = dict(PROXY)
     specs.update({m["name"]: m for m in list(P["props_lib"]) + list(P["roof_lib"]) + [m for ms_ in P["street_lib"].values() for m in ms_]})
     _LOT_CACHE["model_files"] = {k_: s_["file"] for k_, s_ in specs.items() if isinstance(s_, dict) and s_.get("file")}  # 1.37 Inspect
-    skey = ("street", tuple((g["id"], len(g["pts"]), g["pts"][0], g["pts"][-1], g["width"]) for g in lines),
+    skey = ("street", tuple((g["id"], tuple(g["pts"]), g["width"], road_lanes(g) if g["kind"] == "road" else ())
+                            for g in lines),
             tuple(P[k] for k in ("sidewalk", "seed_dressing", "lay_roads", "view_paint", "lay_lights", "lay_furniture", "lay_trees",
                                  "lay_vehicles", "lay_people", "dens_vehicles", "dens_people", "dens_trees", "dens_furniture",
                                  "light_spacing", "zone_mode", "seed_zone", "core_size", "suburb_ring", "farm_ring",
@@ -10054,6 +10129,11 @@ def build(stage, feats, P):
         blocks=len(blocks) if zoning and by_block else 0,
         bounds=Vt.DoubleArray(list(lo) + list(hi)),  # 1.28: for the atmosphere node (cook_atmosphere)
         scatterCounts=" ".join("%s=%d" % kv for kv in sorted(report.get("scatter", {}).items())), zoneCounts=" ".join("%s=%d" % kv for kv in sorted(zone_counts.items()))))
+    if P["lay_vehicles"]:
+        roads = [(g["id"], g["width"], road_lanes(g), g["pts"])
+                 for g in lines if g["kind"] == "road"]
+        stage.GetPrimAtPath(root).CreateAttribute("metropolaris:trafficRoads", Sdf.ValueTypeNames.String).Set(
+            json.dumps(roads, separators=(",", ":")))
     lap("guides+landmarks")
     _display_colors(stage, root)
     lap("display colors")
@@ -11652,7 +11732,7 @@ def _atmo_range_cb(event, frame):
     import hou
     if event != hou.playbarEvent.GlobalFrameRangeChanged:
         return
-    t = hou.nodeType(hou.lopNodeTypeCategory(), "metropolaris::city::1.39")
+    t = hou.nodeType(hou.lopNodeTypeCategory(), "metropolaris::city::1.40")
     for n in t.instances() if t else ():
         if n.evalParm("atmo_on") and not n.evalParm("atmo_shot_range"):
             atmo_sync_shot(n)
@@ -12123,7 +12203,8 @@ def cook(lop):
     P = {p.name(): (p.evalAsString() if isinstance(p.parmTemplate(), hou.MenuParmTemplate) else p.eval())
          for p in hda.parms() if not isinstance(p.parmTemplate(), (hou.ButtonParmTemplate, hou.SeparatorParmTemplate, hou.LabelParmTemplate,
                                                                     hou.FolderSetParmTemplate))
-         and p.name() not in OPTIMIZE_ONLY and p.name() not in UI_ONLY and not atmo_only(p.name())}
+         and p.name() not in OPTIMIZE_ONLY and p.name() not in UI_ONLY and not atmo_only(p.name())
+         and not p.name().startswith("traffic_")}
     # 1.12: the camera, LOD, display and viewport-proxy parameters are read by the next node (cook_optimize), so editing them
     # or scrubbing the frame never re-cooks the city
     P["optimize_later"] = 1

@@ -1,4 +1,4 @@
-"""Build otls/metropolaris_city_1.39.hda from src/, plus the demo HIP and published USD. Run with hython.
+"""Build otls/metropolaris_city_1.40.hda from src/, plus the demo HIP and published USD. Run with hython.
 
     hython tools/build_metropolaris.py
 """
@@ -17,8 +17,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))).replace("\\",
 # otls/ beside the HIP: Houdini scans $HIP/otls on load, so the project folder can move
 # METROPOLARIS_OTLS_DIR builds into another folder (e.g. otls/h20.5 with an older Houdini) and skips the demo files
 OTLS = os.environ.get("METROPOLARIS_OTLS_DIR", "").replace("\\", "/") or ROOT + "/otls"
-HDA = OTLS + "/metropolaris_city_1.39.hda"
-ATMO_LAYER = "metropolaris::atmolayer::1.39"  # stored in HDA beside the city
+HDA = OTLS + "/metropolaris_city_1.40.hda"
+ATMO_LAYER = "metropolaris::atmolayer::1.40"  # stored in HDA beside the city
 HIP = ROOT + "/metropolaris_demo_v003.hip"
 PY = hou.scriptLanguage.Python
 
@@ -329,7 +329,7 @@ _ia_info.setDefaultExpression(("hou.pwd().hdaModule().authored_info(hou.pwd())",
 _ia_info.setDefaultExpressionLanguage((PY,))
 _ia_info.setConditional(hou.parmCondType.DisableWhen, "{ tile_size >= 0 }")  # always: read only
 m_IA_MODES = ("inspect", "zone", "height", "demolish", "lock", "road", "density", "district", "regen", "stamp",
-              "override", "edit", "emitter", "rail", "veg", "kz")  # src/city_state.py MODES without RETIRED (1.26: style, sculpt); 1.39 kz last
+              "override", "edit", "emitter", "rail", "veg", "kz", "traffic")  # src/city_state.py MODES without RETIRED (1.26: style, sculpt); 1.39 kz last
 KZ = _keyzones()  # 1.39 Key Zones: (zones, master, files, templates, rules, the Interactive tab's tool settings)
 ED_APPLY = "hou.phm().edit_apply(kwargs['node'])"  # 1.26 Edit Building: a field changed
 _rules_loaded = txt("rules_loaded", "Loaded", "", "Read only. The preset or rules file applied last, and its version.")
@@ -844,7 +844,7 @@ TABS = (  # 1.38: the tabs in build order; the three sections below sort them (V
                      "of the brush (each cell once per stroke; Ctrl + mousewheel)."),
                  flt("ia_sculpt_step", "Terrace Step", 6, .5, 50, "Metres between the levels Terrace cuts.")))),
     folder("Roads / Streets",
-           flt("road_width", "Default Road Width", 8, 2, 40, "Metres. Used when a road has no width or class."),
+           flt("road_width", "Default Road Width", 11, 2, 40, "Metres. Used when a road has no width or class."),
            flt("sidewalk", "Sidewalk", 3, 0, 10, "Metres between road edge and lots."),
            flt("level_height", "Level Height", 8, 3, 40, "Metres per level for features with a level but no elevation."),
            flt("deck_thickness", "Deck Thickness", 1, .1, 5, "Metres. Slab thickness of elevated roads and walkways."),
@@ -1021,7 +1021,7 @@ TABS = (  # 1.38: the tabs in build order; the three sections below sort them (V
            hide_label(hou.LabelParmTemplate("ia_label", "", column_labels=("Press Enter in the viewport; the HUD lists the keys.",))),
            menu("ia_mode", "Tool", m_IA_MODES, ("Inspect", "Zone Paint", "Height Paint", "Demolish", "Lock", "Road Draw",
                                                 "Density Paint", "District Paint", "Regional Regenerate", "Building Stamp",
-                                                "Override", "Edit Building", "Emitter", "Railway", "Vegetation", "Key Zone"),
+                                                "Override", "Edit Building", "Emitter", "Railway", "Vegetation", "Key Zone", "Traffic"),
                 "The tool of the viewport Interactive Mode (the HUD lists the keys, Q W E R T Y U I O P A S D F in its order, while it is active)."),
            hide_unless(flt("ia_radius", "Brush Radius", 40, 1, 500, "Radius in metres of the Zone, Height, Density and Regenerate "
                            "brushes (Shift + mousewheel)."),
@@ -1223,6 +1223,17 @@ ptg = hou.ParmTemplateGroup((
     section("Plan & Layout", "s_plan", *[t for t in TABS if t.label() not in SEC_LOOK]),
     section("Key Zones", "s_keyzones", *KZ[:-1]),  # 1.39 high-detail dressing zones, before Vegetation
     section("Vegetation & Parks", "s_vegetation", *_vegetation()[:-1]),  # 1.37 the Vegetation tab, 1.38 a section of its own
+    section("Traffic", "s_traffic",
+            menu("traffic_mode", "Simulation", ("off", "lite", "standard"), ("Off", "Lite", "Standard"),
+                 "Off keeps the static street dressing. Lite follows lanes. Standard adds queues, signals and merging."),
+            flt("traffic_speed", "Cruise Speed (km/h)", 35, 1, 130, "Desired free-flow speed before following and signal constraints."),
+            flt("traffic_phase", "Signal Phase (s)", 12, 5, 90, "Length of each approach phase including amber and all-red clearance."),
+            num("traffic_seed", "Route Seed", 1, 0, 9999, "Changes route choices and cruise speeds."),
+            num("traffic_start", "First Frame", 1, -1000, 2400, "First sample of the traffic shot."),
+            num("traffic_end", "Last Frame", 120, 1, 2400, "Last sample. Outside the shot, cars hold their endpoint poses."),
+            num("traffic_stride", "Sample Every (frames)", 2, 1, 12, "Sample spacing for USD playback. Use one frame for close turns."),
+            txt("traffic_cache", "Shot Cache Folder", "", "Optional folder for reusable USD traffic layers. Empty keeps the latest shot in memory.",
+                string_type=hou.stringParmType.FileReference, file_type=hou.fileType.Directory)),
     section("Lookdev & Atmosphere", "s_look", *[t for t in TABS if t.label() in SEC_LOOK])))
 
 hou.hipFile.clear(suppress_save_prompt=True)
@@ -1321,7 +1332,10 @@ atmo = sub.createNode("pythonscript", "atmosphere")  # 1.28: Global Atmosphere a
 atmo.setInput(0, asw)
 atmo.parm("python").set("hou.pwd().parent().hdaModule().cook_atmosphere(hou.pwd())")
 over = sub.createNode("sublayer", "overrides")  # strongest: shot/override layer above generated + edits
-over.setInput(0, atmo)
+traffic = sub.createNode("pythonscript", "traffic")
+traffic.setInput(0, atmo)
+traffic.parm("python").set("hou.pwd().parent().hdaModule().cook_traffic(hou.pwd())")
+over.setInput(0, traffic)
 over.parm("filepath1").setExpression('chs("../override_layer")')
 over.parm("enable1").setExpression('strlen(chs("../override_layer")) > 0')
 print("handlemissingfiles options:", over.parm("handlemissingfiles").menuItems())
@@ -1330,14 +1344,15 @@ out = sub.node("output0") or sub.createNode("output", "output0")
 out.setInput(0, over)
 sub.layoutChildren()
 
-node = sub.createDigitalAsset(name="metropolaris::city::1.39", hda_file_name=HDA, description="Metropolaris",
+node = sub.createDigitalAsset(name="metropolaris::city::1.40", hda_file_name=HDA, description="Metropolaris",
                               min_num_inputs=0, max_num_inputs=1, ignore_external_references=True, create_backup=False)
 d = node.type().definition()
 d.setParmTemplateGroup(ptg)
 with open(ROOT + "/src/metropolaris.py", encoding="utf-8") as fh, open(ROOT + "/src/metropolaris_library.py", encoding="utf-8") as fa:
     # 1.27: the Library module rides along as a string; metropolaris.library_module() makes it its own module
     with open(ROOT + "/src/osm_import.py", encoding="utf-8") as fo:  # 1.35: the tiled-map reader (the cook and the Map window share it)
-        d.addSection("PythonModule", "_LIBRARY_SRC = %r\n_OSM_SRC = %r\n" % (fa.read(), fo.read()) + fh.read())
+        with open(ROOT + "/src/traffic.py", encoding="utf-8") as ft:
+            d.addSection("PythonModule", "_LIBRARY_SRC = %r\n_OSM_SRC = %r\n" % (fa.read(), fo.read()) + fh.read() + "\n" + ft.read())
 d.setExtraFileOption("PythonModule/IsPython", True)
 with open(ROOT + "/fixtures/plan_drawn.geojson", encoding="utf-8") as fh:
     d.addSection("demo_plan.geojson", fh.read())

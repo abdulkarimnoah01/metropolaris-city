@@ -6,6 +6,7 @@ Scenes write their caches to `demos/cache/`, which git ignores.
 
 | Scene | What it shows |
 |---|---|
+| `metropolaris_traffic.hip` | Standard traffic, a 12-second shot with 199 moving cars, parking, signals and queues. Press J to change modes. |
 | `metropolaris_manhattan.hip` | lower and mid Manhattan, 21,263 buildings from the 36 generated buildings of `buildings/manhattan`; see [docs/MANHATTAN.md](../docs/MANHATTAN.md) |
 | `metropolaris_variation.hip` | Density 1.5, random skyscraper heights, turned residential blocks, varied trees, ads at 0.6, dusk (the Variation tab) |
 | `metropolaris_blueprint.hip` | a master plan on the Blueprint map: cells, areas, a custom shape, districts, roads, a lake, parks, building edits, cameras |
