@@ -34,13 +34,16 @@ The Battery to 120th Street, from OpenStreetMap, built with the city HDA and nat
 
 ## What is inside
 
-- **Metropolaris City** (`metropolaris::city::1.40`, Solaris LOP): a tiled USD city from a street pattern, drawn curves, a
+- **Metropolaris City** (`metropolaris::city::1.41`, Solaris LOP): a tiled USD city from a street pattern, drawn curves, a
   GeoJSON file or a Blueprint. Terrain, zoning, parcels, buildings, street dressing, utilities, lookdev, atmosphere, camera
   culling and level of detail, versioned publishes.
-- **Metropolaris Building** (`metropolaris::building::1.40`, SOP): a detailed building from native SOP nodes and one VEX
+- **Metropolaris Building** (`metropolaris::building::1.41`, SOP): a detailed building from native SOP nodes and one VEX
   wrangle, exported as a USD model for the city's Asset Library.
 
-Highlights of version 1.40
+Highlights of version 1.41
+
+- **Street surfaces** add lane-aware tyre tracks, cracked paint, oil stains and reflective puddles. Use Dressing to adjust the finish or supply a scanned asphalt folder. Parallel parking marks follow the 6.5 m vehicle spacing.
+- **Detailed sidewalks** in the [Houdini 22 streets demo](demos/metropolaris_streets.hip) add beveled slabs, segmented curbs, tactile panels, covers and grates. The scene includes its pavement layout and procedural materials. [Street controls and layout changes](docs/REFERENCE.md#streets-in-141)
 
 - **Traffic** adds native Off, Lite and Standard modes. Open Traffic in the parameter pane or press J in the interactive viewport. Lite follows connected lanes. Standard adds following distances, queues at red lights, acceleration, braking and merge reservations. Existing vehicle placements supply the IDs and Library prototypes. Parked cars stay at the curb.
 - **Street dimensions** follow the travel and parking lanes. A default residential street is 11 m wide, with two 3.25 m moving lanes and a 2.25 m parking strip on either side. A primary street is 13 m wide with four moving lanes. Explicit widths take precedence. Wider streets affect setbacks when an old plan is regenerated with 1.40.

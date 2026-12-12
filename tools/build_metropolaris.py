@@ -1,4 +1,4 @@
-"""Build otls/metropolaris_city_1.40.hda from src/, plus the demo HIP and published USD. Run with hython.
+"""Build otls/metropolaris_city_1.41.hda from src/, plus the demo HIP and published USD. Run with hython.
 
     hython tools/build_metropolaris.py
 """
@@ -17,8 +17,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))).replace("\\",
 # otls/ beside the HIP: Houdini scans $HIP/otls on load, so the project folder can move
 # METROPOLARIS_OTLS_DIR builds into another folder (e.g. otls/h20.5 with an older Houdini) and skips the demo files
 OTLS = os.environ.get("METROPOLARIS_OTLS_DIR", "").replace("\\", "/") or ROOT + "/otls"
-HDA = OTLS + "/metropolaris_city_1.40.hda"
-ATMO_LAYER = "metropolaris::atmolayer::1.40"  # stored in HDA beside the city
+HDA = OTLS + "/metropolaris_city_1.41.hda"
+ATMO_LAYER = "metropolaris::atmolayer::1.41"  # stored in HDA beside the city
 HIP = ROOT + "/metropolaris_demo_v003.hip"
 PY = hou.scriptLanguage.Python
 
@@ -968,7 +968,12 @@ TABS = (  # 1.38: the tabs in build order; the three sections below sort them (V
            hou.ToggleParmTemplate("lay_roads", "Sidewalks & Markings", default_value=True,
                                   help="Curbed sidewalks trimmed at junctions, and the street paint (lane lines, stop lines, crosswalks, "
                                        "arrows) drawn by the road material."),
-           flt("road_wear", "Paint Wear", .25, 0, 1, "How worn the street paint is: 0 is fresh, 1 is mostly faded and cracked."),
+           txt("road_scan", "Asphalt Surface", "", "Quixel surface folder with albedo, roughness, AO and normal maps. Empty uses the built-in asphalt.",
+               string_type=hou.stringParmType.FileReference, file_type=hou.fileType.Directory),
+           flt("road_damage", "Cracks and Stains", .42, 0, 1, "Strength of fine asphalt fractures and oil stains."),
+           flt("road_tracks", "Wheel Tracks", .48, 0, 1, "Tyre darkening and extra paint abrasion along driving lanes."),
+           flt("road_wet", "Wetness", 0, 0, 1, "From dry asphalt through damp patches to reflective pools in low spots."),
+           flt("road_wear", "Paint Wear", .45, 0, 1, "How worn the street paint is: 0 is fresh, 1 is mostly faded and cracked."),
            hou.ToggleParmTemplate("view_paint", "Viewport Paint", default_value=True,
                                   help="Houdini's viewport (GL, VK, Storm) cannot draw the MaterialX street paint: this adds flat stripes "
                                        "(lane dashes, centre and edge lines, stop lines, crosswalks) that only the viewport draws (proxy "
@@ -1344,7 +1349,7 @@ out = sub.node("output0") or sub.createNode("output", "output0")
 out.setInput(0, over)
 sub.layoutChildren()
 
-node = sub.createDigitalAsset(name="metropolaris::city::1.40", hda_file_name=HDA, description="Metropolaris",
+node = sub.createDigitalAsset(name="metropolaris::city::1.41", hda_file_name=HDA, description="Metropolaris",
                               min_num_inputs=0, max_num_inputs=1, ignore_external_references=True, create_backup=False)
 d = node.type().definition()
 d.setParmTemplateGroup(ptg)

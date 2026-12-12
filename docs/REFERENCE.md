@@ -3,6 +3,24 @@
 Every feature, tab and tool of the two assets. Start with the [README](../README.md); the Manhattan case study is in [MANHATTAN_CASE_STUDY.md](MANHATTAN_CASE_STUDY.md).
 
 
+## Streets in 1.41
+
+On the City node, open **Dressing** and enable **Sidewalks & Markings**. Use Karma to see the MaterialX surface. **Viewport Paint** draws simplified proxy stripes for layout.
+
+| Control | Effect |
+| --- | --- |
+| Asphalt Surface | Empty uses the supplied asphalt. Select a local scanned surface folder for albedo, roughness, normal and ambient occlusion. The material repeats a scan over 3 m. |
+| Paint Wear | 0 keeps the lines intact. The default 0.45 chips the paint. Higher values leave fragments. |
+| Cracks and Stains | Controls fractures, oil darkening and changes to roughness. |
+| Wheel Tracks | Controls paired tyre paths per travel lane and additional abrasion where tyres cross paint. |
+| Wetness | Try 0 for dry roads or 0.56 for wet patches. Low areas collect reflective water first. |
+
+Parallel parking limits sit halfway between the 6.5 m vehicle positions. Paint uses the street lane profile. Asphalt and water use world coordinates so adjacent ribbons share the same pattern.
+
+Open `demos/metropolaris_streets.hip` in Houdini 22. The separate **Metropolaris_Sidewalks** Python LOP reads the ground streets from its City input. The included layout opens with the supplied materials. Use Proxy purpose for the viewport and Render purpose for beveled paving, rounded corners and tactile studs. The detailed layout supports level streets.
+
+After changing the layout, the node falls back to City sidewalks. To regenerate detailed paving, set **Python with Shapely 2.1** to a Python executable with Shapely 2.1 and NumPy available in isolated mode. Keep **Sidewalk Planner** pointed to the supplied `src/paving_plan.py`. The planner runs when the street geometry or sidewalk width changes. Bypass the node for the standard City result.
+
 ## Traffic
 
 Open the Traffic section on the city node or press **J** in the Interactive viewer state. The HUD provides Off, Lite and Standard. Dressing > Vehicles controls the source population. Library assets categorized as Street Dressing / car use the same assignments during motion.
@@ -339,7 +357,7 @@ Demo `demos/metropolaris_markings.hip`.
   (`Looks/road`, Karma) paints the lane dividers, centre and edge lines, stop lines, crosswalks and lane arrows from them over
   baked asphalt, sidewalk and wear textures (`textures/street/`, made by `tools/build_street_textures.py` with COP VEX and shipped in
   the release). *Sidewalks & Markings* switches the paint, **Paint Wear** (`road_wear`, look only: no recook of the tiles) fades and
-  cracks it. Streets read at the same quality in a close render and in the viewport (Houdini GL / Storm).
+  cracks it. The viewport uses lightweight proxy stripes. Karma shades the detailed paint.
 
 ## Key Zones (1.39)
 Demo `demos/metropolaris_keyzones.hip`. A Key Zone is a place you dress at high detail: you pick the area, give it dressing layers of Library

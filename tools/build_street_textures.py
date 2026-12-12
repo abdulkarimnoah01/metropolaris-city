@@ -32,6 +32,34 @@ float fbm(float a; float b; float seed; int base)
 }
 """
 
+# Raw RGB channels are independent scalar fields, with no parking layout baked in.
+# Twelve metres per tile. The shader derives wheel paths from each road profile.
+ROAD_FIELDS = """
+float field(float x; float y; int cycles; float seed)
+{
+    vector coord = set(x*cycles, y*cycles, seed);
+    return clamp(.5 + 2.35*(pnoise(coord, set(cycles,cycles,1024))-.5),0.,1.);
+}
+float x = @P.x*.5+.5;
+float y = @P.y*.5+.5;
+float patch = field(x,y,9,23.2);
+float chip = field(x,y,200,51.1);
+float grit = field(x,y,420,84.7);
+float erosion = .47*patch + .38*chip + .15*grit;
+float fault = abs(field(x,y,13,31.2)-.5);
+float twig = abs(field(x,y,39,16.9)-.5);
+float cracks = smooth(.46,.74,field(x,y,5,21.1)) *
+    max(1.-smooth(.004,.033,fault),.62*(1.-smooth(.003,.052,twig)));
+float stains = smooth(.62,.89,field(x,y,11,37.3));
+float water = .6*field(x,y,4,54.2) + .4*field(x,y,13,18.4);
+float height = .68*field(x,y,3,76.2) + .32*field(x,y,17,19.8);
+"""
+
+def road_fields(net, rop):
+    for name, channels in (("road_damage","erosion,cracks,stains"), ("road_pool","water,height,patch")):
+        bake(net, rop, name, ROAD_FIELDS + "@C = set(" + channels + ",1.);", 2048, 2048, "RGB")
+
+
 ASPHALT = NOISE + """
 int W = %(W)d;
 float a = @P.x * 0.5 + 0.5, b = @P.y * 0.5 + 0.5;
@@ -188,6 +216,10 @@ def bake(net, rop, name, snippet, w, h, mode, out=OUT, **fmt):
 def main():
     net = hou.node("/obj").createNode("copnet", "street_bake")
     rop = net.createNode("rop_image")
+    road_fields(net, rop)
+    if "--road-fields" in sys.argv:
+        net.destroy()
+        return
     made = [bake(net, rop, "asphalt_color", ASPHALT, 512, 512, "RGB"),
             bake(net, rop, "asphalt_rough", ROUGH, 512, 512, "L"),
             bake(net, rop, "asphalt_normal", NORMAL, 512, 512, "RGB"),

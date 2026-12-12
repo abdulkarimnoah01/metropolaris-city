@@ -24,6 +24,8 @@ from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdRender, UsdShade, UsdUtils, Us
 WGS84_A, WGS84_E2 = 6378137.0, 0.00669437999014
 LANE_WIDTH = 3.25
 PARKING_WIDTH = 2.25
+PARKING_PITCH = 6.5
+PARKING_START = 10.0
 PARKING_CLASSES = {"secondary", "tertiary", "residential"}
 ROAD_WIDTHS = {"motorway": 14, "trunk": 14, "primary": 13, "secondary": 11, "tertiary": 11,
                "residential": 11, "unclassified": 6.5, "living_street": 6.5, "motorway_link": 6.5,
@@ -221,7 +223,7 @@ LOD_DIST = dict(lights=2500, furniture=400, trees=1800, vehicles=900, people=350
 DEFAULTS = dict(city_root="/World/City", tile_size=250.0, seed_layout=1, level_height=8.0, road_width=11.0,
                 sidewalk=3.0, deck_thickness=1.0, support_spacing=30.0, lot_frontage=26.0, lot_depth=28.0,
                 lot_rows=6, lot_method="frontage", lay_facades=0, region="generic", min_height=12.0, max_height=120.0, skyline_radius=180.0, seed_massing=1,
-                infill=1, lay_roads=1, road_wear=.25, view_paint=0, lay_rails=0, rail_spacing=.6, lay_lights=1, lay_furniture=1, lay_trees=1, lay_vehicles=1, lay_people=1,
+                infill=1, lay_roads=1, road_wear=.25, road_damage=0., road_tracks=0., road_wet=0., road_scan="", view_paint=0, lay_rails=0, rail_spacing=.6, lay_lights=1, lay_furniture=1, lay_trees=1, lay_vehicles=1, lay_people=1,
                 lay_rooftop=1, lay_props=1, dens_vehicles=1.0, dens_people=1.0, dens_trees=1.0, dens_furniture=1.0,
                 terrain_relief=0.0, terrain_scale=900.0, seed_terrain=1, lay_water=0, water_level=8.0,
                 lay_utilities=0, lay_roaddetail=0, lay_weathering=0, weather_amount=.5, seed_weather=1, lay_micro=0, atmo_sky=0, atmo_fog=0, fog_visibility=6000.0, fog_height=250.0, fog_color=(.85, .88, .92),
@@ -1892,6 +1894,7 @@ def _paint_stripes(sid, at, yaw_of, s0, s1, j0, j1, w, sw, layout):
     on 8 m+, stop lines before a junction (6 m+), zebra crossings in the crossing street's sidewalk band. Houdini's viewport cannot draw the
     MaterialX paint, so these show it there (proxy purpose); lane arrows are left to the render."""
     half, out = w / 2, []
+    back, forward, lw, split, park = layout
     a, b = s0 + 1.8, s1 - 1.8
 
     def put(tag, s, off, along, across, y=.07):
@@ -1905,7 +1908,6 @@ def _paint_stripes(sid, at, yaw_of, s0, s1, j0, j1, w, sw, layout):
             put("%s_%d" % (tag, k), s + ln / 2, off, ln, width)
             s, k = s + step, k + 1
     if b - a > 1.0:
-        back, forward, lw, split, park = layout
         if w >= 12 and back and forward:
             for sd in (1, -1):
                 run("c%d" % (sd > 0), split + sd * .16, 8.0, 8.0, .12)
@@ -1915,14 +1917,21 @@ def _paint_stripes(sid, at, yaw_of, s0, s1, j0, j1, w, sw, layout):
             for rk in range(1, lanes):
                 run("d%d_%d" % (sd > 0, rk), split + sd * rk * lw, 6.0, 2.0, .15)
             if park:
-                run("park%d" % (sd > 0), sd * (half - park), 6., 2., .12)
+                boundary = s0 + PARKING_START - PARKING_PITCH / 2
+                index = 0
+                while boundary < s1 - PARKING_START + PARKING_PITCH / 2 and s1-s0 > 2*PARKING_START:
+                    put("bay%d_%d" % (sd > 0,index), boundary, sd*(half-(park+.35)/2), .105, park-.35)
+                    put("park%d_%d" % (sd > 0,index), boundary, sd*(half-park), .82, .12)
+                    boundary += PARKING_PITCH
+                    index += 1
         if w >= 8:
             for sd in (1, -1):
                 run("e%d" % (sd > 0), sd * (half - .35), 8.0, 8.0, .15)
     if w >= 6:
         for end, s, sd in ((j1, s1 - 1.2, 1), (j0, s0 + 1.2, -1)):  # the lanes that run toward the junction, on the right of travel
-            if end:
-                put("stop%d" % (sd > 0), s, sd * (half - .3) / 2, .4, half - .3)
+            span = half - park - .3 - sd * split
+            if end and span > 0:
+                put("stop%d" % (sd > 0), s, split + sd * span / 2, .4, span)
     if sw > 0:
         for end, s, tag in ((j1, s1 + sw / 2, "x1"), (j0, s0 - sw / 2, "x0")):
             if end:
@@ -2024,12 +2033,12 @@ def _street_scatter(spans, P, zone_at, choice, gy=None):
                     out["people"].append(("%s_p%d_%d" % (sid, side, k), rng.choice(choice["person"]) if choice.get("person") else
                                           "person%d" % rng.randrange(3), q, rng.random() * 6.28, (1, 1, 1)))
             if P["lay_vehicles"] and rules["parked"] and parking and L > 20:
-                s = s0 + 10
-                while s < s1 - 10:
-                    if rng.random() < rules["parked"] * P["dens_vehicles"] * 6.5 / 100:
+                s = s0 + PARKING_START
+                while s < s1 - PARKING_START:
+                    if rng.random() < rules["parked"] * P["dens_vehicles"] * PARKING_PITCH / 100:
                         q, tg = at(s, side * (w / 2 - parking / 2), .06)
                         out["vehicles"].append(("%s_k%d_%d" % (sid, side, int(s)), car(), q, yaw_of(tg) + car_yaw, (1, 1, 1)))
-                    s += 6.5
+                    s += PARKING_PITCH
         if P["lay_vehicles"] and L > 16:
             for d, lanes in ((1, forward), (-1, back)):
                 for k in range(lanes):
@@ -2315,7 +2324,7 @@ def _facade_mat(kind, R):
     return {"trim": "region_trim" if R.get("trim") else "stone", "roof": "region_roof"}.get(kind, kind)
 
 
-STREET_TEXTURES = ("asphalt_color.png", "asphalt_rough.png", "asphalt_normal.png", "paint_wear.png", "arrows.png")  # textures/street/
+STREET_TEXTURES = ("asphalt_color.png", "asphalt_rough.png", "asphalt_normal.png", "paint_wear.png", "arrows.png", "road_damage.png", "road_pool.png")  # textures/street/
 ROAD_TILE = 6.0  # m: one repeat of the asphalt textures
 GRASS_TEXTURES = ("grass_color.png", "grass_rough.png", "grass_normal.png", "grass_patches.png")  # 1.37 textures/grass/
 ARROW_CELLS = 5  # arrows.png: straight, left, right, straight + right, straight + left; a cell is 1.4 m wide and 4.2 m long on the street
@@ -2612,7 +2621,6 @@ def _road_material(stage, path, P):
     centre = g.mul(two_way, g.mul(g.mul(g.mul(g.ge(w, 8.0), g.sub(1.0, big)), g.le(av, .08)), dash(9.0, 3.0)))
     rk = g.fl(g.add(g.div(av, lw), .5))  # the nearest lane line
     divider = g.mul(g.mul(g.ge(rk, 1.0), g.ge(g.sub(lanes, 1.0), rk)), g.mul(g.le(g.ab(g.sub(av, g.mul(rk, lw))), .075), dash(6.0, 2.0)))
-    divider = g.mx_(divider, g.mul(g.ge(park, .1), g.mul(g.le(g.ab(g.sub(g.ab(v), travel)), .06), dash(6., 2.))))
     edge = g.mul(g.ge(w, 8.0), g.le(g.ab(g.sub(g.ab(v), g.sub(half, .35))), .075))
     lines = g.mul(inner, g.mx_(g.mx_(centre, divider), edge))
     curb = g.le(g.ab(v), g.sub(travel, .3))
@@ -2621,12 +2629,61 @@ def _road_material(stage, path, P):
     zone = g.mx_(g.mul(j1, g.rng(d1, -.9 * sw, -.1 * sw)), g.mul(j0, g.rng(d0, -.9 * sw, -.1 * sw)))  # past the end of the stretch: the crossing street's sidewalk
     zebra = g.mul(g.mul(zone, g.le(g.mod(g.add(v, g.sub(half, .5)), 1.0), .5)), g.mul(g.le(g.ab(v), g.sub(half, .5)), 1.0 if sw > 0 else 0.0))
     paint = g.mx_(g.mx_(lines, stop), zebra)
+    # T-shaped limits for parallel parking, ending before either crossing.
+    bay_start = PARKING_START - PARKING_PITCH/2
+    bay_index = g.fl(g.add(.5,g.div(g.sub(d0,bay_start),PARKING_PITCH)))
+    boundary = g.add(bay_start,g.mul(bay_index,PARKING_PITCH))
+    bay = g.ab(g.sub(d0,boundary))
+    bay_side = g.sub(g.ab(v),travel)
+    limit = g.mx_(g.mul(g.le(bay,.0525),g.rng(bay_side,0.,g.sub(park,.35))),
+                  g.mul(g.le(bay,.41),g.le(g.ab(bay_side),.06)))
+    span = g.add(d0,d1)
+    bays = g.mul(g.ge(bay_index,0.),g.ge(g.sub(span,boundary),bay_start+.001))
+    bays = g.mul(bays,g.mul(g.ge(park,1.8),g.ge(span,2*PARKING_START+.001)))
+    paint = g.mx_(paint,g.mul(bays,limit))
+    wetness = max(0., min(1., float(P["road_wet"])))
+    damage = max(0., min(1., float(P["road_damage"])))
+    tracks = max(0., min(1., float(P["road_tracks"])))
     asphalt, rough, normal = _K(Gf.Vec3f(.08, .08, .09), C3), .7, None
     if tex:
-        tc = g.vec2(g.div(u, ROAD_TILE), g.div(v, ROAD_TILE))
-        asphalt = g.image("%s/asphalt_color.png" % tex, "color3", tc, uaddressmode="periodic", vaddressmode="periodic")
-        rough = g.image("%s/asphalt_rough.png" % tex, "float", tc, uaddressmode="periodic", vaddressmode="periodic")
-        normal = g.n("ND_normalmap", V3, **{"in": g.image("%s/asphalt_normal.png" % tex, "vector3", tc, uaddressmode="periodic", vaddressmode="periodic")})
+        # World space for the continuous road bed and rain. Ribbon metres for directional paint and traffic.
+        x, _, z = g.split(g.n("ND_position_vector3", V3, space="world"), 3)
+        periodic = dict(uaddressmode="periodic", vaddressmode="periodic")
+        maps = surface_maps(P["road_scan"], "4k")
+        tile = 3. if maps.get("albedo") else ROAD_TILE
+        tc = g.vec2(g.div(x,tile),g.div(z,tile))
+
+        def texture(channel, fallback, kind):
+            return g.image(maps.get(channel, tex+"/"+fallback), kind, tc, **periodic)
+
+        def multiply(color, factor):
+            return g.n("ND_multiply_color3FA", C3, in1=color, in2=factor)
+
+        def ramp(value, lo, hi):
+            t = g.cl(g.div(g.sub(value,lo),hi-lo),0.,1.)
+            return g.mul(g.mul(t,t),g.sub(3.,g.mul(t,2.)))
+
+        asphalt = texture("albedo","asphalt_color.png","color3")
+        rough = texture("roughness","asphalt_rough.png","float")
+        grain = texture("normal","asphalt_normal.png","vector3")
+        if "ao" in maps:
+            asphalt = multiply(asphalt, g.image(maps["ao"],"float",tc,**periodic))
+        fields = g.vec2(g.div(x,12.),g.div(z,12.))
+        erosion, fracture, oil = g.split(g.image(tex+"/road_damage.png","vector3",fields,**periodic),3)
+        rain, height, patch = g.split(g.image(tex+"/road_pool.png","vector3",
+            g.vec2(g.div(g.add(x,g.mul(z,.35)),17.),g.div(g.sub(z,g.mul(x,.35)),17.)),**periodic),3)
+        # A pair of tracks per travel lane. Suppress them in parking strips and across junction centres.
+        offset = g.ab(g.sub(g.mod(av,lw),g.mul(.5,lw)))
+        path_dist = g.ab(g.sub(offset,g.mn(.75,g.mul(.26,lw))))
+        wheels = g.mul(g.sub(1.,ramp(path_dist,.05,.32)),g.le(g.ab(v),travel))
+        wheels = g.mul(wheels,ramp(g.mn(d0,d1),-sw-.1,.5))
+        tyre = g.mul(tracks,g.mul(wheels,g.add(.3,g.mul(.7,patch))))
+        crack = g.mul(fracture,damage)
+        stain = g.mul(oil,damage)
+        tone = g.mul(g.sub(1.,g.mul(.72,crack)),g.sub(1.,g.mul(.46,stain)))
+        tone = g.mul(tone,g.sub(1.,g.mul(.33,tyre)))
+        asphalt = multiply(asphalt,g.mul(tone,g.add(.79,g.mul(.36,height))))
+        rough = g.cl(g.sub(rough,g.add(g.mul(.25,stain),g.mul(.2,tyre))),0.,1.)
         # arrows before the junction at the end of each lane's direction: the curb lane turns right or goes on, the centre lane left or on
         df, jf = g.mix(d0, d1, right), g.mix(j0, j1, right)
         rka = g.cl(g.fl(g.div(av, lw)), 0.0, g.sub(lanes, 1.0))
@@ -2638,25 +2695,48 @@ def _road_material(stage, path, P):
                         uaddressmode="clamp", vaddressmode="clamp")
         where = g.mul(g.mul(g.rng(df, 8.0, 12.2), g.le(g.ab(xl), .7)), g.mul(g.mul(jf, g.ge(g.add(d0, d1), 30.0)), g.ge(w, 8.0)))
         paint = g.mx_(paint, g.mul(where, atlas))
-        worn = g.image("%s/paint_wear.png" % tex, "float", g.vec2(g.mul(u, .2), g.mul(v, .2)), uaddressmode="periodic", vaddressmode="periodic")
-        keep = g.mix(1.0, worn, wear)
+        fine = g.image(tex+"/paint_wear.png","float",g.vec2(g.mul(u,.2),g.mul(v,.2)),**periodic)
+        loss = g.add(erosion,g.mul(.21,g.sub(1.,fine)))
+        loss = g.add(loss,g.mul(.22,tyre))
+        threshold = 1.04-.73*wear
+        chips = ramp(loss,threshold-.105,threshold+.105)
+        keep = g.sub(1.,g.mul(chips,min(.94,wear*2.4)))
+        keep = g.mul(keep,g.sub(1.,g.mul(.85,crack)))
+        keep = g.mul(keep,g.add(.76,g.mul(.23,patch)))
     else:
         keep = 1.0
     on = g.ge(w, 1.0)
     white = g.mul(g.mul(paint, keep), on)
     yel = g.mul(g.mul(yellow, keep), on)
     to3 = lambda h: g.n("ND_convert_float_color3", C3, **{"in": h})  # Karma has no ND_mix_color3FA: the mix is a colour
-    col = g.n("ND_mix_color3", C3, bg=asphalt, fg=_K(Gf.Vec3f(.86, .86, .82), C3), mix=to3(white))
-    col = g.n("ND_mix_color3", C3, bg=col, fg=_K(Gf.Vec3f(.88, .66, .08), C3), mix=to3(yel))
+    col = g.n("ND_mix_color3", C3, bg=asphalt, fg=_K(Gf.Vec3f(.62, .60, .54), C3), mix=to3(white))
+    col = g.n("ND_mix_color3", C3, bg=col, fg=_K(Gf.Vec3f(.77, .49, .045), C3), mix=to3(yel))
     sh = UsdShade.Shader.Define(stage, path + "/surface")
     sh.CreateIdAttr("ND_standard_surface_surfaceshader")
     sh.CreateInput("base", F).Set(1.0)
-    sh.CreateInput("base_color", C3).ConnectToSource(col.sh.ConnectableAPI(), col.name)
-    ro = g.mix(rough, .45, g.mx_(white, yel)) if isinstance(rough, _H) else .7
-    if isinstance(ro, _H):
-        sh.CreateInput("specular_roughness", F).ConnectToSource(ro.sh.ConnectableAPI(), ro.name)
+    if tex:
+        painted = g.mx_(white,yel)
+        dry = g.mix(g.add(.55,g.mul(.3,rough)),.49,painted)
+        ro = dry
+        bump = g.sub(1.,g.mul(.32,painted))
+        if wetness > 0.:
+            # Water gathers first in depressions, then covers high spots.
+            level = g.add(g.mul(.7,rain),g.mul(.3,g.sub(1.,height)))
+            damp = g.mul(min(1.,wetness*5.),ramp(level,.58-.68*wetness,.86-.68*wetness))
+            wet = g.mul(min(1.,wetness*4.),ramp(level,.82-.66*wetness,1.01-.66*wetness))
+            pool = g.mul(min(1.,wetness*3.),ramp(level,.99-.65*wetness,1.045-.65*wetness))
+            ro = g.mix(g.mix(g.mix(dry,g.mul(.5,dry),damp),.15,wet),.04,pool)
+            col = multiply(col,g.mul(g.mix(1.,.79,damp),g.mix(1.,.62,wet)))
+            bump = g.mul(bump,g.sub(1.,pool))
+            coat = g.mx_(pool,g.mul(.25,wet))
+            sh.CreateInput("coat",F).ConnectToSource(coat.sh.ConnectableAPI(),coat.name)
+            sh.CreateInput("coat_IOR",F).Set(1.333)
+            sh.CreateInput("coat_roughness",F).Set(.03)
+        normal = g.n("ND_normalmap",V3,**{"in":grain,"scale":bump,"tangent":_K(Gf.Vec3f(1,0,0),V3)})
+        sh.CreateInput("specular_roughness",F).ConnectToSource(ro.sh.ConnectableAPI(),ro.name)
     else:
-        sh.CreateInput("specular_roughness", F).Set(ro)
+        sh.CreateInput("specular_roughness",F).Set(.7)
+    sh.CreateInput("base_color",C3).ConnectToSource(col.sh.ConnectableAPI(),col.name)
     sh.CreateInput("metalness", F).Set(0.0)
     if normal is not None:
         sh.CreateInput("normal", V3).ConnectToSource(normal.sh.ConnectableAPI(), normal.name)
@@ -2740,7 +2820,7 @@ _LOT_CACHE = {}
 _TILE_CACHE = {}  # one entry: the last authored tiles, for look-only edits
 STATIC_DRESSING = {"StreetLights", "Furniture", "StreetTrees", "Vehicles", "People", "Utilities", "Signals", "Cables", "Micro",
                    "Promenade", "Vegetation"}
-LOOK_ONLY = {"look", "look_on", "sign_intensity", "road_wear", "atmo_sky", "atmo_fog", "fog_visibility", "fog_height", "fog_color", "publish_dir",
+LOOK_ONLY = {"look", "look_on", "sign_intensity", "road_wear", "road_damage", "road_wet", "road_tracks", "road_scan", "atmo_sky", "atmo_fog", "fog_visibility", "fog_height", "fog_color", "publish_dir",
              "override_layer", "grass_tex", "grass_tile", "grass_a", "grass_b", "grass_res", "grass_scan", "grass_moss", "grass_moss_size"}
 # applied by optimize() after the tile caches: changing them reuses the cached tiles
 OPTIMIZE_ONLY = {"cam_on", "cam_prim", "cam_frame", "cam_frustum", "cam_margin", "cam_behind", "cam_behind_keep", "cam_distcull",
@@ -11732,7 +11812,7 @@ def _atmo_range_cb(event, frame):
     import hou
     if event != hou.playbarEvent.GlobalFrameRangeChanged:
         return
-    t = hou.nodeType(hou.lopNodeTypeCategory(), "metropolaris::city::1.40")
+    t = hou.nodeType(hou.lopNodeTypeCategory(), "metropolaris::city::1.41")
     for n in t.instances() if t else ():
         if n.evalParm("atmo_on") and not n.evalParm("atmo_shot_range"):
             atmo_sync_shot(n)
