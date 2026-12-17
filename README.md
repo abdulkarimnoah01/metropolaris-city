@@ -1,3 +1,5 @@
+> **Metropolaris has moved to [Metropolaris_Cities](https://github.com/abdulkarimnoah01/Metropolaris_Cities).** This repository is archived at 1.58. Releases from 1.59 on, the full history and all new work are there. To update an installed 1.58 copy, download 1.59 from [the new releases page](https://github.com/abdulkarimnoah01/Metropolaris_Cities/releases/latest) and run its installer.
+
 <p align="center"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/metropolaris_logo_dark.png">
   <img src="docs/images/metropolaris_logo.png" alt="Metropolaris - Procedural City System" width="320">
